@@ -1,0 +1,35 @@
+name: search and kind filter return only matching approved resources
+steps:
+  - name: submit housing resource
+    request: { method: POST, path: /api/resource, json: { title: "Shelter beds ${CASE_ID}", kind: housing, description: "Emergency youth housing" } }
+    expect: { status: 201 }
+    save: { housingId: id }
+  - name: submit financial resource
+    request: { method: POST, path: /api/resource, json: { title: "Name change fund ${CASE_ID}", kind: financial, description: "Grants for court fees" } }
+    expect: { status: 201 }
+    save: { financialId: id }
+  - name: approve housing
+    request: { method: POST, path: "/api/resource/${housingId}/approve", auth: admin }
+    expect: { status: 200 }
+  - name: approve financial
+    request: { method: POST, path: "/api/resource/${financialId}/approve", auth: admin }
+    expect: { status: 200 }
+  - name: search matches words in the description, ignoring case
+    request: { method: GET, path: "/api/resource?q=YOUTH%20${CASE_ID}" }
+    expect:
+      status: 200
+      json:
+        items: { $contains: { id: "${housingId}" }, $notContains: { id: "${financialId}" } }
+  - name: kind filter
+    request: { method: GET, path: "/api/resource?kind=financial&q=${CASE_ID}" }
+    expect:
+      status: 200
+      json:
+        items: { $contains: { id: "${financialId}", kind: financial }, $notContains: { id: "${housingId}" } }
+  - name: newest first
+    request: { method: GET, path: "/api/resource?q=${CASE_ID}" }
+    expect: { status: 200, json: { items: { $length: 2 }, total: 2 } }
+    save: { firstId: items.0.id }
+  - name: the newer one is first
+    request: { method: GET, path: "/api/resource/${financialId}" }
+    expect: { status: 200, json: { id: "${firstId}" } }

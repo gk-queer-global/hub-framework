@@ -1,0 +1,24 @@
+name: an approved resource becomes public
+steps:
+  - name: submit
+    request: { method: POST, path: /api/resource, json: { title: "Queer business mixer ${RUN_ID}", kind: business, description: "Monthly networking night" } }
+    expect: { status: 201 }
+    save: { resourceId: id }
+  - name: admin sees it in the pending queue
+    request: { method: GET, path: "/api/resource?status=pending", auth: admin }
+    expect: { status: 200, json: { items: { $contains: { id: "${resourceId}", status: pending } } } }
+  - name: admin approves
+    request: { method: POST, path: "/api/resource/${resourceId}/approve", auth: admin }
+    expect: { status: 200, json: { id: "${resourceId}", status: approved } }
+  - name: public can read it
+    request: { method: GET, path: "/api/resource/${resourceId}" }
+    expect: { status: 200, json: { id: "${resourceId}", status: approved, title: "Queer business mixer ${RUN_ID}" } }
+  - name: public list includes it
+    request: { method: GET, path: "/api/resource?q=${RUN_ID}" }
+    expect: { status: 200, json: { items: { $contains: { id: "${resourceId}" } } } }
+  - name: approving twice is a conflict
+    request: { method: POST, path: "/api/resource/${resourceId}/approve", auth: admin }
+    expect: { status: 409 }
+  - name: rejecting an approved resource is a conflict
+    request: { method: POST, path: "/api/resource/${resourceId}/reject", auth: admin }
+    expect: { status: 409 }

@@ -1,0 +1,34 @@
+name: a submitted resource starts as pending and is hidden from the public
+steps:
+  - name: submit a valid resource
+    request:
+      method: POST
+      path: /api/resource
+      json:
+        title: "Trans health clinic ${RUN_ID}"
+        kind: medical
+        location: "Albany, NY"
+        link: "https://example.org/clinic"
+        description: "Walk-in hormone care ${RUN_ID}"
+    expect:
+      status: 201
+      json:
+        id: { $type: string, $regex: "^[0-9a-fA-F-]{36}$" }
+        title: "Trans health clinic ${RUN_ID}"
+        kind: medical
+        location: "Albany, NY"
+        status: pending
+        createdAt: { $type: string }
+        updatedAt: { $type: string }
+    save: { resourceId: id }
+  - name: public cannot read a pending resource
+    request: { method: GET, path: "/api/resource/${resourceId}" }
+    expect: { status: 404, json: { error: { $type: string } } }
+  - name: public list does not include it
+    request: { method: GET, path: "/api/resource?q=${RUN_ID}" }
+    expect:
+      status: 200
+      json: { items: { $notContains: { id: "${resourceId}" } }, total: { $type: number } }
+  - name: admin can read a pending resource
+    request: { method: GET, path: "/api/resource/${resourceId}", auth: admin }
+    expect: { status: 200, json: { id: "${resourceId}", status: pending } }

@@ -25,3 +25,5 @@ go.work
 
 .idea
 __pycache__/
+node_modules/
+conformance/runner/report*.json

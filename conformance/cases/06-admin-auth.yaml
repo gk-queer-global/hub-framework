@@ -1,0 +1,21 @@
+name: admin actions need a valid admin token
+steps:
+  - name: submit
+    request: { method: POST, path: /api/resource, json: { title: "Legal aid desk ${RUN_ID}", kind: legal } }
+    expect: { status: 201 }
+    save: { resourceId: id }
+  - name: approve without a token
+    request: { method: POST, path: "/api/resource/${resourceId}/approve" }
+    expect: { status: 401, json: { error: { $type: string } } }
+  - name: approve with a wrong token
+    request: { method: POST, path: "/api/resource/${resourceId}/approve", auth: wrong }
+    expect: { status: 401 }
+  - name: pending queue without a token
+    request: { method: GET, path: "/api/resource?status=pending" }
+    expect: { status: 401 }
+  - name: pending queue with a wrong token
+    request: { method: GET, path: "/api/resource?status=pending", auth: wrong }
+    expect: { status: 401 }
+  - name: still pending after the refused attempts
+    request: { method: GET, path: "/api/resource/${resourceId}", auth: admin }
+    expect: { status: 200, json: { status: pending } }

@@ -1,0 +1,8 @@
+name: unknown ids are not found
+steps:
+  - name: read unknown id
+    request: { method: GET, path: /api/resource/6f1c2b9e-0000-4000-8000-000000000000 }
+    expect: { status: 404 }
+  - name: approve unknown id
+    request: { method: POST, path: /api/resource/6f1c2b9e-0000-4000-8000-000000000000/approve, auth: admin }
+    expect: { status: 404 }

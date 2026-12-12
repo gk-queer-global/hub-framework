@@ -1,0 +1,12 @@
+name: records cannot be deleted
+steps:
+  - name: submit
+    request: { method: POST, path: /api/resource, json: { title: "Pride picnic ${RUN_ID}", kind: event } }
+    expect: { status: 201 }
+    save: { resourceId: id }
+  - name: delete is refused
+    request: { method: DELETE, path: "/api/resource/${resourceId}", auth: admin }
+    expect: { status: 405 }
+  - name: record is still there
+    request: { method: GET, path: "/api/resource/${resourceId}", auth: admin }
+    expect: { status: 200 }

@@ -1,0 +1,5 @@
+name: health check answers
+steps:
+  - name: get health
+    request: { method: GET, path: /health }
+    expect: { status: 200 }
