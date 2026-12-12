@@ -20,6 +20,10 @@ some work before it will reach its full potential. We're excited about what we'r
 building here and we welcome your help bringing something great to the community! :construction:
  
 
+## Two versions
+
+This repository is planned to hold two versions of the hub that run the same aggregates: a small edge version for Cloudflare Workers (`edge/`) and the Go server version at the root. Start small and move an aggregate up when more people join. [docs/when-to-upgrade.md](docs/when-to-upgrade.md) explains which to pick and how to move.
+
 ## Background
 
 This project originated because we rely on help from our friends. We 
