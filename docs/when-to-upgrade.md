@@ -63,7 +63,7 @@ Set the aggregate's repository back to the D1 adapter. The data never left D1, s
 
 - **Dependencies.** Run `govulncheck ./...` in CI for the Go version, which reports only problems in code the hub actually calls, and `npm audit` for `edge/`. Clear the open Dependabot alerts on main before either version serves real data.
 - **Code scanning.** Run a code scanner on every pull request (Semgrep Community Edition or its open fork Opengrep).
-- **Second reviewer.** Changes to sign-in, permissions, secrets, the remote HTTP target or the conformance suite's auth tests need a reviewer who did not write them.
+- **Second reviewer.** Changes to sign-in, permissions, secrets, the remote HTTP target or the conformance suite's auth tests need a reviewer who did not write them; for now that is the hub's original author.
 - **Checklist.** Before either version serves members, review it against OWASP ASVS 5.0: Level 1 overall, Level 2 for sign-in, sessions and access control.
 
 ## Further reading
