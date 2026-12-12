@@ -1,10 +1,9 @@
 from flask import Flask, request, jsonify
-from handler_loader import DynamicHandlerImporter
+from request_validator import ServiceRequestValidator, ValidationError
 from utils import find_project_root
-import json
-import jsonschema
-from jsonschema import RefResolver
 import os
+
+REQUEST_SCHEMA_PATH = os.path.join('api', 'schema', 'request.schema.json')
 
 def _normalize_handler_result(result):
     if not isinstance(result, dict):
@@ -20,12 +19,7 @@ def create_app(handlers):
     project_root = find_project_root()
     os.chdir(project_root)
 
-    # Load the JSON schema
-    with open('api/schema/request.schema.json', 'r') as schema_file:
-        schema = json.load(schema_file)
-
-    # Create a resolver for the schema
-    resolver = RefResolver.from_schema(schema)
+    validator = ServiceRequestValidator.from_file(REQUEST_SCHEMA_PATH)
 
     @app.route('/health', methods=['GET'])
     def health():
@@ -52,12 +46,8 @@ def create_app(handlers):
 
         # Validate the request against the JSON schema
         try:
-            jsonschema.validate(
-                instance=data['Request'],
-                schema=schema['definitions']['ServiceRequest'],
-                resolver=resolver
-            )
-        except jsonschema.exceptions.ValidationError as validation_error:
+            validator.validate(data['Request'])
+        except ValidationError as validation_error:
             app.logger.error(f"Schema validation error: {str(validation_error)}")
             return jsonify({"error": f"Schema validation error: {str(validation_error)}"}), 400
         except Exception as e:

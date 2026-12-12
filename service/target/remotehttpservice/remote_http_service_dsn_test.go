@@ -22,5 +22,5 @@ func TestNewForwardingService_InitializesSentryFromConfigDSN(t *testing.T) {
 		Flush(time.Duration) bool
 	})
 	require.True(t, ok)
-	require.True(t, flushable.Flush(10 * time.Millisecond))
+	require.True(t, flushable.Flush(10*time.Millisecond))
 }
