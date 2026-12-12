@@ -36,10 +36,11 @@ This is the strangler fig pattern: the new part grows beside the old one and tak
 
 1. **Get the server ready once.** Upgrade to a current Go release, add sign-in and permissions ([GKT-1937](https://linear.app/gkt/issue/GKT-1937) hub-framework: write an ADR for identity and authorization before it serves user data), settle the module path ([GKT-1939](https://linear.app/gkt/issue/GKT-1939) gk-queer-global Go repos: decide the Go module path (still github.com/QueerGlobal/...)), and teach the remote HTTP target to send the app's shared write secret as a header. Today it sends only `Content-Type` and an allowlist of the incoming request's headers (`service/remoteforward/forward_headers.go`). Storage ([GKT-1935](https://linear.app/gkt/issue/GKT-1935) hub-framework: choose where aggregate data is stored before any real data) is settled by writing to D1 through the app.
 2. **Deploy it** at hub.staging.grandkru.com ([GKT-1462](https://linear.app/gkt/issue/GKT-1462) hub-framework: deploy hub-app and python-handler on Railway at hub.staging.grandkru.com).
-3. **Open the private door for that aggregate.** The app's `/internal/<aggregate>` route fails closed: the Worker checks the shared secret (`INTERNAL_WRITE_SECRET`) on every request, on every hostname, with a constant-time comparison, and returns 401 without it. The Worker's `workers.dev` address and preview URLs stay off (`workers_dev = false`, `preview_urls = false`).
-4. **Switch the adapter.** In the app, set that aggregate's repository from the D1 adapter to the hub adapter, which sends its requests to the server version. Run the conformance suite against staging.
-5. **Move the steps.** Contributors rewrite that aggregate's steps in their own language as remote tasks. The server runs them and saves through the private door into D1.
-6. **Repeat** for other aggregates only where one of the three reasons above holds.
+3. **Security review before the move.** A second person who did not build the move reviews the private door below, how its secret is rotated, the server's sign-in and permissions, and walks the new path through STRIDE (spoofing, tampering, repudiation, information disclosure, denial of service, elevation of privilege). Nothing moves until that review is written up and its findings are fixed or ticketed.
+4. **Open the private door for that aggregate.** The app's `/internal/<aggregate>` route fails closed: the Worker checks the shared secret (`INTERNAL_WRITE_SECRET`) on every request, on every hostname, with a constant-time comparison, and returns 401 without it. The Worker's `workers.dev` address and preview URLs stay off (`workers_dev = false`, `preview_urls = false`).
+5. **Switch the adapter.** In the app, set that aggregate's repository from the D1 adapter to the hub adapter, which sends its requests to the server version. Run the conformance suite against staging.
+6. **Move the steps.** Contributors rewrite that aggregate's steps in their own language as remote tasks. The server runs them and saves through the private door into D1.
+7. **Repeat** for other aggregates only where one of the three reasons above holds.
 
 ```text
 Edge:    Screen -> /api/resource -> edge steps -> D1 adapter -------------------> D1
@@ -58,10 +59,20 @@ Set the aggregate's repository back to the D1 adapter. The data never left D1, s
 - **Releases.** The Go module keeps plain `vX.Y.Z` tags. The edge package uses `edge-vX.Y.Z` tags, so the Go tooling never reads them as Go module versions.
 - **Go tooling.** `go build ./...` skips folders without `.go` files, but some npm packages ship `.go` files inside `node_modules`. Keep `edge/node_modules` out of the Go build by giving `edge/` its own `go.mod`, which makes Go treat it as a separate module and skip it.
 
+## Security checks for both versions
+
+- **Dependencies.** Run `govulncheck ./...` in CI for the Go version, which reports only problems in code the hub actually calls, and `npm audit` for `edge/`. Clear the open Dependabot alerts on main before either version serves real data.
+- **Code scanning.** Run a code scanner on every pull request (Semgrep Community Edition or its open fork Opengrep).
+- **Second reviewer.** Changes to sign-in, permissions, secrets, the remote HTTP target or the conformance suite's auth tests need a reviewer who did not write them.
+- **Checklist.** Before either version serves members, review it against OWASP ASVS 5.0: Level 1 overall, Level 2 for sign-in, sessions and access control.
+
 ## Further reading
 
 - [Strangler Fig](https://www.martinfowler.com/bliki/StranglerFigApplication.html), Martin Fowler
 - [Contract Test](https://martinfowler.com/bliki/ContractTest.html), Martin Fowler
 - [Hexagonal architecture (ports and adapters)](https://en.wikipedia.org/wiki/Hexagonal_architecture_(software)), Wikipedia
 - [@cfworker/json-schema](https://cdn.jsdelivr.net/npm/@cfworker/json-schema@4.1.1/README.md)
+- [OWASP ASVS](https://github.com/OWASP/ASVS), version 5.0.0
+- [Threat Modeling Cheat Sheet (STRIDE)](https://cheatsheetseries.owasp.org/cheatsheets/Threat_Modeling_Cheat_Sheet.html), OWASP
+- [govulncheck](https://pkg.go.dev/golang.org/x/vuln/cmd/govulncheck), Go team
 - [Cloudflare Containers pricing](https://developers.cloudflare.com/containers/pricing/)
