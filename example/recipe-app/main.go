@@ -79,7 +79,7 @@ func main() {
 		root.hub = app.PublicHandler
 	}
 
-	server := &http.Server{Addr: ":8080", Handler: root}
+	server := api.NewHTTPServer(":8080", root, api.DefaultServerTimeouts)
 
 	go func() {
 		log.Printf("Starting exampleApp server on :8080")
