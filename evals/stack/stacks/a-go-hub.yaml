@@ -167,7 +167,9 @@ setup:
   - label: "UI: clone qg-frontend-v2, npm ci, npm run build"
     steps:
       - { name: clone qg-frontend-v2, cwd: "${SETUP_DIR}", run: "git clone --quiet --depth 1 --branch ${BRANCH} ${REPO_ORG}/qg-frontend-v2.git qg-frontend-v2" }
-      - { name: npm ci, cwd: "${SETUP_DIR}/qg-frontend-v2", run: "npm ci --no-audit --no-fund" }
+      # --ignore-scripts, then npm rebuild of the six dependencies that have install scripts, runs them but not the root
+      # postinstall (`playwright install chromium`, a test-browser download excluded on both stacks).
+      - { name: npm ci, cwd: "${SETUP_DIR}/qg-frontend-v2", run: "npm ci --no-audit --no-fund --ignore-scripts && npm rebuild esbuild core-js core-js-pure @fortawesome/fontawesome-common-types @fortawesome/fontawesome-svg-core @fortawesome/free-solid-svg-icons" }
       - { name: npm run build, cwd: "${SETUP_DIR}/qg-frontend-v2", run: "npm run build" }
 
 testSuites:
@@ -194,5 +196,7 @@ versionProbes:
 annotations:
   cold-start:
     - Start-up of the compiled Go binary opening a new SQLite file; comparable to a container or VM process start, not including the platform's own scheduling time.
+  setup-time:
+    - "qg-frontend-v2's root postinstall (`playwright install chromium`, a test-browser download) is skipped: browser downloads are blocked in this environment and excluded for both stacks. The six dependencies with install scripts (esbuild, core-js, core-js-pure, three @fortawesome packages) are rebuilt by name so their scripts still run."
   caveats:
     - The frontend is client-rendered, so a user's first view needs the HTML shell, the JS bundle and then an API call; this run measures them separately.

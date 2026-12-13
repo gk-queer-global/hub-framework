@@ -1,10 +1,10 @@
 #!/usr/bin/env node
-import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import {
   AutocannonLoadGenerator, ConstantRateLoadGenerator, defaultRegistry, EnvironmentProbe, EvaluationRun, GENERAL_CAVEATS, HEADLINES,
-  JsonResultWriter, MarkdownReportRenderer, NodeCommandRunner, NodeProcessSupervisor, ProcFsProcessSampler, settingsFor, StackConfigLoader,
+  type EvaluationResult, JsonResultWriter, MarkdownReportRenderer, ResultMerger, NodeCommandRunner, NodeProcessSupervisor, ProcFsProcessSampler, settingsFor, StackConfigLoader,
 } from '../src/index.ts';
 
 const { values } = parseArgs({
@@ -17,11 +17,12 @@ const { values } = parseArgs({
     'semgrep-config': { type: 'string', multiple: true },
     'work-dir': { type: 'string' },
     verbose: { type: 'boolean', default: false },
+    'merge-into': { type: 'boolean', default: false },
   },
 });
 
 if (!values.stack?.length || !values.out) {
-  console.error('usage: stack-eval.ts --stack <stack.yaml> [--stack ...] --out <dir> [--profile full|smoke] [--only id,id] [--skip-build] [--semgrep-config <rules>]...');
+  console.error('usage: stack-eval.ts --stack <stack.yaml> [--stack ...] --out <dir> [--profile full|smoke] [--only id,id] [--skip-build] [--semgrep-config <rules>]... [--merge-into]');
   process.exit(2);
 }
 
@@ -48,7 +49,11 @@ const run = new EvaluationRun(stacks, registry, settings, {
 });
 
 const caveats = [...GENERAL_CAVEATS, ...stacks.flatMap((s) => s.annotations('caveats').map((c) => `${s.id}: ${c}`))];
-const result = await run.run({ workDir, environment, caveats, skipBuild: values['skip-build'] });
+const measured = await run.run({ workDir, environment, caveats, skipBuild: values['skip-build'] });
+// --merge-into: fold this run's measurements into the results.json already in --out (re-running one measurement).
+const result: EvaluationResult = values['merge-into']
+  ? new ResultMerger().merge(JSON.parse(await readFile(join(outDir, 'results.json'), 'utf8')) as EvaluationResult, measured)
+  : measured;
 await writer.write(result, join(outDir, 'results.json'));
 await writeFile(join(outDir, 'report.md'), renderer.render(result));
 await rm(join(outDir, 'results.partial.json'), { force: true });

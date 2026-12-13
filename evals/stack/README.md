@@ -62,7 +62,7 @@ Prerequisites: Node 22.18 or later, Go, git. Optional tools that add measurement
      --semgrep-config /tmp/semgrep-rules/go --semgrep-config /tmp/semgrep-rules/typescript \
      --semgrep-config /tmp/semgrep-rules/javascript --semgrep-config /tmp/semgrep-rules/generic/secrets
    ```
-   Useful flags: `--only latency-throughput,cold-start` (a subset), `--skip-build` (reuse built artifacts), `--profile smoke` (tiny durations, for checking a stack file), `--verbose` (echo command output), `--work-dir <dir>` (scratch files).
+   Useful flags: `--only latency-throughput,cold-start` (a subset), `--skip-build` (reuse built artifacts), `--profile smoke` (tiny durations, for checking a stack file), `--verbose` (echo command output), `--work-dir <dir>` (scratch files), `--merge-into` (with `--only`: re-run some measurements and fold them into the `results.json` already in `--out`; the report lists them under Amendments).
 6. Read `results/<date>/report.md`. While a run is going, `results/<date>/results.partial.json` holds everything measured so far.
 
 What the run does, in order: builds every stack; static measurements (size, maintenance surface, security); cold start; then, one stack at a time, resets it, starts it, loads the fixture (500 approved and 50 pending resources through the public API and admin approval, same seed for every stack) and runs parity, resource use, page route and latency; finally the test suites and the setup-time runs.

@@ -36,7 +36,7 @@ reset:
       WRANGLER_SEND_METRICS: "false"
 
 processRoles:
-  - { label: workerd (2 processes, Miniflare entry + the Worker), comm: workerd }
+  - { label: "workerd (2 processes: Miniflare entry + the Worker)", comm: workerd }
   - { label: wrangler (node), comm: node }
   - { label: esbuild (wrangler helper), comm: esbuild }
 

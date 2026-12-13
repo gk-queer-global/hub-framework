@@ -30,4 +30,5 @@ export { EnvironmentProbe } from './orchestration/environment-probe.ts';
 export { PROFILES, settingsFor, type EvaluationSettings, type LoadSettings } from './orchestration/settings.ts';
 export { JsonResultWriter } from './report/json-result-writer.ts';
 export { MarkdownReportRenderer } from './report/markdown-report-renderer.ts';
+export { ResultMerger } from './report/result-merger.ts';
 export { ValueFormatter } from './report/value-formatter.ts';

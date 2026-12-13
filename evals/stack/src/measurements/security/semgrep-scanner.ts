@@ -21,12 +21,14 @@ export class SemgrepScanner implements SecurityScanner {
 
   async scan(target: SecurityTarget, context: ScanContext): Promise<ScanResult> {
     if (context.semgrepConfigs.length === 0) return notRun(this.name, 'no semgrep rule sources configured (--semgrep-config)');
-    const version = await context.commands.run({ name: 'semgrep --version', cwd: '.', run: `${this.#binary} --version`, env: {}, timeoutMs: 60_000 });
-    if (version.exitCode !== 0) return notRun(this.name, `semgrep is not installed (${version.stderr.trim().slice(0, 200)})`);
+    // Without these, semgrep checks semgrep.dev for a newer version and waits on the network after printing its version.
+    const quiet = { SEMGREP_ENABLE_VERSION_CHECK: '0', SEMGREP_SEND_METRICS: 'off' };
+    const version = await context.commands.run({ name: 'semgrep --version', cwd: '.', run: `${this.#binary} --version --disable-version-check`, env: quiet, timeoutMs: 60_000 });
+    if (version.exitCode !== 0) return notRun(this.name, `semgrep --version failed (exit ${version.exitCode}): ${(version.stderr || version.stdout).trim().slice(0, 300)}`);
     const quote = (s: string) => `'${s.replace(/'/g, "'\\''")}'`;
     const configs = context.semgrepConfigs.map((c) => `--config ${quote(c)}`).join(' ');
     const run = `${this.#binary} scan ${configs} --json --metrics=off --disable-version-check --quiet ${target.paths.map(quote).join(' ')}`;
-    const result = await context.commands.run({ name: 'semgrep scan', cwd: '.', run, env: { SEMGREP_ENABLE_VERSION_CHECK: '0', SEMGREP_SEND_METRICS: 'off' }, timeoutMs: 900_000 });
+    const result = await context.commands.run({ name: 'semgrep scan', cwd: '.', run, env: quiet, timeoutMs: 900_000 });
     try {
       const parsed = SemgrepScanner.parse(result.stdout);
       return { ...parsed, notes: [`semgrep ${version.stdout.trim()}; rules: ${context.semgrepConfigs.join(', ')}`, ...parsed.notes] };

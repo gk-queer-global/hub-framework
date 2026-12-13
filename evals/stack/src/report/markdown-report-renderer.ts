@@ -25,6 +25,7 @@ export class MarkdownReportRenderer {
     if (headline.length) out.push('## Headline numbers', '', ...headline, '');
     for (const measurement of result.measurements) out.push(...this.#measurement(measurement, result.stacks), '');
     if (result.caveats.length) out.push('## Caveats', '', ...result.caveats.map((c) => `- ${c}`), '');
+    if (result.amendments?.length) out.push('## Amendments', '', ...result.amendments.map((a) => `- ${a}`), '');
     return `${out.join('\n').trimEnd()}\n`;
   }
 

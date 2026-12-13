@@ -77,4 +77,6 @@ export interface EvaluationResult {
   readonly stacks: readonly StackSummary[];
   readonly measurements: readonly MeasurementReport[];
   readonly caveats: readonly string[];
+  /** Measurements re-run after the main run (see ResultMerger). */
+  readonly amendments?: readonly string[];
 }

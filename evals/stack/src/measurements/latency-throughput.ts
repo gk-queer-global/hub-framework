@@ -15,7 +15,7 @@ export class LatencyThroughputMeasurement implements Measurement {
     'Max throughput: autocannon, closed model (fixed connections, each sends again as soon as it is answered); latency is service time at saturation.',
     'Fixed rate: the package\'s open-model generator sends at a constant rate and measures each latency from the request\'s intended send time, so queueing delay is not hidden (coordinated omission corrected, as wrk2 does).',
     'One warm-up run per endpoint and model is discarded; values are the median of the repetitions with (min-max) spread.',
-    'List and search pin limit=<listLimit> because the stacks differ in their default page size.',
+    'List and search pin the page size with ?limit= (the profile\'s listLimit, 50 in both shipped profiles) because the stacks differ in their default page size.',
   ].join(' ');
   readonly sources = [
     { title: 'Gil Tene, "How NOT to Measure Latency" (coordinated omission)', url: 'https://www.infoq.com/presentations/latency-response-time/' },
