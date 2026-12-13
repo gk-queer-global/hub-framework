@@ -26,6 +26,7 @@ export class PassAtK {
     const c = this.successes;
     if (n < k) return undefined;
     if (n - c < k) return 1;
+    if (k === 1) return c / n; // exact, avoids rounding in the product below
     let failAll = 1;
     for (let i = n - c + 1; i <= n; i += 1) failAll *= 1 - k / i;
     return 1 - failAll;

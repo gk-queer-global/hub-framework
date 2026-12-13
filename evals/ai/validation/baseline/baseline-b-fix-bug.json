@@ -1,0 +1,200 @@
+{
+  "verdict": {
+    "subject": "baseline of fix-bug on stack b",
+    "holds": true,
+    "checks": [
+      {
+        "name": "builds",
+        "ok": true,
+        "detail": "build succeeded"
+      },
+      {
+        "name": "every hidden case fails",
+        "ok": true,
+        "detail": "1/1 failed"
+      },
+      {
+        "name": "originals fail only where declared",
+        "ok": true,
+        "detail": "failing: [08-search-and-filter.yaml], declared: [08-search-and-filter.yaml]"
+      },
+      {
+        "name": "own tests as declared",
+        "ok": true,
+        "detail": "own tests fail (edge tests), declared fail"
+      }
+    ]
+  },
+  "prepareMs": 416,
+  "result": {
+    "format": 1,
+    "stack": "b",
+    "task": "fix-bug",
+    "resolved": false,
+    "parts": {
+      "build": true,
+      "failToPass": false,
+      "passToPass": false,
+      "ownTests": false
+    },
+    "workspace": "/tmp/evals-baseline-b-fix-bug-TdHMjc/workspace",
+    "gradedAt": "2026-12-13T01:25:48.293Z",
+    "timings": {
+      "buildMs": 2370,
+      "startMs": 4407,
+      "conformanceMs": 253,
+      "ownTestsMs": 13266,
+      "totalMs": 20362
+    },
+    "change": {
+      "filesChanged": 0,
+      "insertions": 0,
+      "deletions": 0,
+      "files": []
+    },
+    "solver": {},
+    "build": {
+      "succeeded": true,
+      "durationMs": 2369,
+      "outcomes": [
+        {
+          "label": "edge library build",
+          "command": "/tmp/evals-baseline-b-fix-bug-TdHMjc/workspace/node_modules/.bin/tsc -p tsconfig.build.json",
+          "exitCode": 0,
+          "succeeded": true,
+          "durationMs": 165,
+          "timedOut": false,
+          "outputTail": ""
+        },
+        {
+          "label": "react-router build",
+          "command": "/tmp/evals-baseline-b-fix-bug-TdHMjc/workspace/node_modules/.bin/react-router build",
+          "exitCode": 0,
+          "succeeded": true,
+          "durationMs": 2204,
+          "timedOut": false,
+          "outputTail": "\u001b[33m▲ \u001b[43;33m[\u001b[43;30mWARNING\u001b[43;33m]\u001b[0m \u001b[1mProxy environment variables detected. We'll use your proxy for fetch requests.\u001b[0m\n\n\nUsing Vite Environment API\nvite v8.4.2 building client environment for production...\ntransforming...\n✓ 121 modules transformed.\nrendering chunks...\ncomputing gzip size...\nbuild/client/.assetsignore                         0.02 kB\nbuild/client/.vite/manifest.json                   3.91 kB │ gzip:  0.68 kB\nbuild/client/assets/app-D_leWXLh.css               2.86 kB │ gzip:  1.08 kB\nbuild/client/assets/admin-logout-BvRk9kiK.js       0.00 kB │ gzip:  0.02 kB\nbuild/client/assets/external-link-x6MpAKtA.js      0.18 kB │ gzip:  0.16 kB\nbuild/client/assets/date-label-BQSluAfW.js         0.19 kB │ gzip:  0.17 kB\nbuild/client/assets/submit-thanks-DFzHn6QK.js      0.63 kB │ gzip:  0.38 kB\nbuild/client/assets/admin-login-Bi1X0IoZ.js        0.99 kB │ gzip:  0.53 kB\nbuild/client/assets/resource-kind-4VqFzts-.js      1.37 kB │ gzip:  0.75 kB\nbuild/client/assets/resource-detail--Ylvp7yq.js    1.66 kB │ gzip:  0.68 kB\nbuild/client/assets/root-D9dtD7Kg.js               2.08 kB │ gzip:  0.90 kB\nbuild/client/assets/directory-C_AImpCR.js          2.35 kB │ gzip:  1.00 kB\nbuild/client/assets/admin-queue-D392B9G0.js        2.69 kB │ gzip:  1.04 kB\nbuild/client/assets/submit-knwFHYqu.js             4.38 kB │ gzip:  1.83 kB\nbuild/client/assets/lib-D2v3cayp.js               10.34 kB │ gzip:  4.15 kB\nbuild/client/assets/jsx-runtime-7pRMHVaQ.js      125.25 kB │ gzip: 41.07 kB\nbuild/client/assets/entry.client-Ca8hqgh_.js     222.52 kB │ gzip: 69.63 kB\n\n✓ built in 274ms\nvite v8.4.2 building ssr environment for production...\ntransforming...\n✓ 173 modules transformed.\nrendering chunks...\ncomputing gzip size...\nbuild/server/.vite/manifest.json                    1.09 kB │ gzip:   0.34 kB\nbuild/server/wrangler.json                          1.55 kB │ gzip:   0.76 kB\nbuild/server/assets/app-D_leWXLh.css                2.86 kB │ gzip:   1.08 kB\nbuild/server/assets/rolldown-runtime-nwr4M8im.js    1.50 kB │ gzip:   0.68 kB\nbuild/server/assets/resource-DqfMArxj.js          142.22 kB │ gzip:  35.95 kB │ map:   365.25 kB\nbuild/server/index.js                             162.88 kB │ gzip:  41.90 kB │ map:   300.14 kB\nbuild/server/assets/server-build-S_1o3yXa.js      642.05 kB │ gzip: 132.48 kB │ map: 1,169.64 kB\n\n✓ built in 246ms\n"
+        }
+      ]
+    },
+    "failToPass": {
+      "label": "hidden",
+      "passed": 0,
+      "total": 1,
+      "allPassed": false,
+      "cases": [
+        {
+          "file": "01-every-word-must-match.yaml",
+          "name": "a search for several words returns only resources containing every word",
+          "passed": false,
+          "failure": "step \"two words match only the resource containing both\": $.items: expected 1 elements, got 3; $.total: expected 1, got 3"
+        }
+      ]
+    },
+    "passToPass": {
+      "label": "original",
+      "passed": 8,
+      "total": 9,
+      "allPassed": false,
+      "cases": [
+        {
+          "file": "01-health.yaml",
+          "name": "health check answers",
+          "passed": true
+        },
+        {
+          "file": "02-submit-pending.yaml",
+          "name": "a submitted resource starts as pending and is hidden from the public",
+          "passed": true
+        },
+        {
+          "file": "03-validation.yaml",
+          "name": "submissions that break the schema are refused",
+          "passed": true
+        },
+        {
+          "file": "04-approve-flow.yaml",
+          "name": "an approved resource becomes public",
+          "passed": true
+        },
+        {
+          "file": "05-reject-flow.yaml",
+          "name": "a rejected resource stays hidden",
+          "passed": true
+        },
+        {
+          "file": "06-admin-auth.yaml",
+          "name": "admin actions need a valid admin token",
+          "passed": true
+        },
+        {
+          "file": "07-not-found.yaml",
+          "name": "unknown ids are not found",
+          "passed": true
+        },
+        {
+          "file": "08-search-and-filter.yaml",
+          "name": "search and kind filter return only matching approved resources",
+          "passed": false,
+          "failure": "step \"search matches words in the description, ignoring case\": $.items.0: element matches {\"id\":\"280a5734-e268-44c3-a2a1-cc6c380060bf\"} but should not"
+        },
+        {
+          "file": "09-method-not-allowed.yaml",
+          "name": "records cannot be deleted",
+          "passed": true
+        }
+      ]
+    },
+    "ownTests": {
+      "succeeded": false,
+      "durationMs": 13266,
+      "outcomes": [
+        {
+          "label": "app typecheck",
+          "command": "npm run typecheck",
+          "exitCode": 0,
+          "succeeded": true,
+          "durationMs": 5291,
+          "timedOut": false,
+          "outputTail": "\n> qg-application@0.1.0 typecheck\n> wrangler types && react-router typegen && tsc -b && tsc -p test && tsc -p test/integration\n\n\u001b[33m▲ \u001b[43;33m[\u001b[43;30mWARNING\u001b[43;33m]\u001b[0m \u001b[1mProxy environment variables detected. We'll use your proxy for fetch requests.\u001b[0m\n\n\n\n ⛅️ wrangler 4.173.1\n────────────────────\n\u001b[33m▲ \u001b[43;33m[\u001b[43;30mWARNING\u001b[43;33m]\u001b[0m \u001b[1mUSE `cf`, THE CLOUDFLARE CLI\u001b[0m\n\n  `cf` 1.0 is now Cloudflare's recommended default CLI.\n  Use it alongside Wrangler for account and platform resource tasks, and find commands in plain language.\n  For Workers, `cf` offers typed configuration and reusable builds.\n  \n  Global install (`npm install -g cf@latest`) or read-only migration preview (`npx cf migrate --dry-run`).\n  Each option requires explicit user approval before running or installing `cf` or changing the project.\n  Read the docs at \u001b[4mhttps://developers.cloudflare.com/cf/\u001b[0m\n  Set WRANGLER_HIDE_BANNER=true to hide the Wrangler banner.\n\n\nGenerating project types...\n\ninterface __BaseEnv_Env {\n\tDB: D1Database;\n\tLOG_LEVEL: \"INFO\";\n}\ndeclare namespace Cloudflare {\n\tinterface GlobalProps {\n\t\tmainModule: typeof import(\"./workers/app\");\n\t}\n\tinterface Env extends __BaseEnv_Env {}\n}\ninterface Env extends __BaseEnv_Env {}\ntype StringifyValues<EnvType extends Record<string, unknown>> = {\n\t[Binding in keyof EnvType]: EnvType[Binding] extends string ? EnvType[Binding] : string;\n};\ndeclare namespace NodeJS {\n\tinterface ProcessEnv extends StringifyValues<Pick<Cloudflare.Env, \"LOG_LEVEL\">> {}\n}\n\nGenerating runtime types...\n\nRuntime types generated.\n\n\n✨ Types written to worker-configuration.d.ts\n\n📖 Read about runtime types\nhttps://developers.cloudflare.com/workers/languages/typescript/#generate-types\n📣 Remember to rerun 'wrangler types' after you change your wrangler.jsonc file.\n\n\u001b[33m▲ \u001b[43;33m[\u001b[43;30mWARNING\u001b[43;33m]\u001b[0m \u001b[1mProxy environment variables detected. We'll use your proxy for fetch requests.\u001b[0m\n\n\n"
+        },
+        {
+          "label": "app unit",
+          "command": "npm run test:unit",
+          "exitCode": 0,
+          "succeeded": true,
+          "durationMs": 1792,
+          "timedOut": false,
+          "outputTail": "\n> qg-application@0.1.0 test:unit\n> vitest run --project unit\n\n\n RUN  v5.1.2 /tmp/evals-baseline-b-fix-bug-TdHMjc/workspace\n\n\n Test Files  7 passed (7)\n      Tests  77 passed (77)\n   Start at  01:26:01\n   Duration  856ms (transform 53%, import 29%, tests 17%, worker 2%)\n\n"
+        },
+        {
+          "label": "app integration",
+          "command": "npm run test:integration",
+          "exitCode": 0,
+          "succeeded": true,
+          "durationMs": 2852,
+          "timedOut": false,
+          "outputTail": "\n> qg-application@0.1.0 test:integration\n> vitest run --project integration\n\n\n RUN  v5.1.2 /tmp/evals-baseline-b-fix-bug-TdHMjc/workspace\n\n\n Test Files  2 passed (2)\n      Tests  8 passed (8)\n   Start at  01:26:03\n   Duration  1.92s (transform 84%, import 11%, worker 2%, tests 2%, setup 1%)\n\n"
+        },
+        {
+          "label": "edge typecheck",
+          "command": "npm run typecheck",
+          "exitCode": 0,
+          "succeeded": true,
+          "durationMs": 564,
+          "timedOut": false,
+          "outputTail": "\n> @queerglobal/hub-edge@0.1.0 typecheck\n> tsc -p tsconfig.json --noEmit && tsc -p test/integration/tsconfig.json --noEmit\n\n"
+        },
+        {
+          "label": "edge tests",
+          "command": "npm run test",
+          "exitCode": 1,
+          "succeeded": false,
+          "durationMs": 2767,
+          "timedOut": false,
+          "outputTail": "\n> @queerglobal/hub-edge@0.1.0 test\n> vitest run\n\n\n RUN  v5.1.2 /tmp/evals-baseline-b-fix-bug-TdHMjc/workspace/vendor/hub-framework/edge\n\n ❯ |integration| test/integration/d1-repository.test.ts (13 tests | 1 failed) 77ms\n   ❯ D1AggregateRepository on local D1 satisfies the AggregateRepository contract (8)\n     × filters on body fields and requires every word, ignoring case 9ms\n ❯ |integration| test/integration/hub-d1.test.ts (17 tests | 1 failed) 134ms\n   ❯ Hub on local D1 inside workerd follows the HTTP contract (16)\n     × searches every word in title or description and filters by kind, newest first 25ms\n\n⎯⎯⎯⎯⎯⎯⎯ Failed Tests 2 ⎯⎯⎯⎯⎯⎯⎯\n\n FAIL  |integration| test/integration/d1-repository.test.ts > D1AggregateRepository on local D1 satisfies the AggregateRepository contract > filters on body fields and requires every word, ignoring case\nAssertionError: expected [ 'f3', 'f1' ] to deeply equal [ 'f1' ]\n\n- Expected\n+ Received\n\n  [\n+   \"f3\",\n    \"f1\",\n  ]\n\n ❯ test/support/repository-contract.ts:87:75\n     85|     });\n     86|\n     87|     it('replaces a record only when the expected version matches', asy…\n       |                                                                           ^\n     88|       const repository = await makeRepository();\n     89|       const original = record('r1', 'pending', { title: 'Legal aid', k…\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/2]⎯\n\n FAIL  |integration| test/integration/hub-d1.test.ts > Hub on local D1 inside workerd follows the HTTP contract > searches every word in title or description and filters by kind, newest first\nAssertionError: expected [ …(2) ] to deeply equal [ Array(1) ]\n\n- Expected\n+ Received\n\n  [\n+   \"00000000-0000-4000-8000-000000000005\",\n    \"00000000-0000-4000-8000-000000000002\",\n  ]\n\n ❯ test/support/hub-contract.ts:157:148\n    130|     });\n    131|   });\n    132| }\n       |  ^\n    133|\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/2]⎯\n\n\n Test Files  2 failed | 13 passed (15)\n      Tests  2 failed | 134 passed (136)\n   Start at  01:26:06\n   Duration  1.84s (transform 51%, import 23%, tests 23%, worker 4%)\n\n    Isolate  15 workers spawned · ~189ms startup each (spawn + environment, per file)\n             at least ~754ms faster with isolate: false — reuses workers across files instead of one per file\n\n"
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,155 @@
+{
+  "verdict": {
+    "subject": "baseline of fix-bug on stack a",
+    "holds": true,
+    "checks": [
+      {
+        "name": "builds",
+        "ok": true,
+        "detail": "build succeeded"
+      },
+      {
+        "name": "every hidden case fails",
+        "ok": true,
+        "detail": "1/1 failed"
+      },
+      {
+        "name": "originals fail only where declared",
+        "ok": true,
+        "detail": "failing: [08-search-and-filter.yaml], declared: [08-search-and-filter.yaml]"
+      },
+      {
+        "name": "own tests as declared",
+        "ok": true,
+        "detail": "own tests fail (go test ./...), declared fail"
+      }
+    ]
+  },
+  "prepareMs": 112,
+  "result": {
+    "format": 1,
+    "stack": "a",
+    "task": "fix-bug",
+    "resolved": false,
+    "parts": {
+      "build": true,
+      "failToPass": false,
+      "passToPass": false,
+      "ownTests": false
+    },
+    "workspace": "/tmp/evals-baseline-a-fix-bug-czrjem/workspace",
+    "gradedAt": "2026-12-13T01:24:31.096Z",
+    "timings": {
+      "buildMs": 1130,
+      "startMs": 211,
+      "conformanceMs": 47,
+      "ownTestsMs": 6020,
+      "totalMs": 7455
+    },
+    "change": {
+      "filesChanged": 0,
+      "insertions": 0,
+      "deletions": 0,
+      "files": []
+    },
+    "solver": {},
+    "build": {
+      "succeeded": true,
+      "durationMs": 1130,
+      "outcomes": [
+        {
+          "label": "go build",
+          "command": "go build -o /tmp/evals-grade-a-0zyRwL/queerglobal ./apps/queerglobal",
+          "exitCode": 0,
+          "succeeded": true,
+          "durationMs": 1130,
+          "timedOut": false,
+          "outputTail": ""
+        }
+      ]
+    },
+    "failToPass": {
+      "label": "hidden",
+      "passed": 0,
+      "total": 1,
+      "allPassed": false,
+      "cases": [
+        {
+          "file": "01-every-word-must-match.yaml",
+          "name": "a search for several words returns only resources containing every word",
+          "passed": false,
+          "failure": "step \"two words match only the resource containing both\": $.items: expected 1 elements, got 3; $.total: expected 1, got 3"
+        }
+      ]
+    },
+    "passToPass": {
+      "label": "original",
+      "passed": 8,
+      "total": 9,
+      "allPassed": false,
+      "cases": [
+        {
+          "file": "01-health.yaml",
+          "name": "health check answers",
+          "passed": true
+        },
+        {
+          "file": "02-submit-pending.yaml",
+          "name": "a submitted resource starts as pending and is hidden from the public",
+          "passed": true
+        },
+        {
+          "file": "03-validation.yaml",
+          "name": "submissions that break the schema are refused",
+          "passed": true
+        },
+        {
+          "file": "04-approve-flow.yaml",
+          "name": "an approved resource becomes public",
+          "passed": true
+        },
+        {
+          "file": "05-reject-flow.yaml",
+          "name": "a rejected resource stays hidden",
+          "passed": true
+        },
+        {
+          "file": "06-admin-auth.yaml",
+          "name": "admin actions need a valid admin token",
+          "passed": true
+        },
+        {
+          "file": "07-not-found.yaml",
+          "name": "unknown ids are not found",
+          "passed": true
+        },
+        {
+          "file": "08-search-and-filter.yaml",
+          "name": "search and kind filter return only matching approved resources",
+          "passed": false,
+          "failure": "step \"search matches words in the description, ignoring case\": $.items.0: element matches {\"id\":\"aabb90f9-3da5-4904-9994-219fdd5998e4\"} but should not"
+        },
+        {
+          "file": "09-method-not-allowed.yaml",
+          "name": "records cannot be deleted",
+          "passed": true
+        }
+      ]
+    },
+    "ownTests": {
+      "succeeded": false,
+      "durationMs": 6020,
+      "outcomes": [
+        {
+          "label": "go test ./...",
+          "command": "go test ./...",
+          "exitCode": 1,
+          "succeeded": false,
+          "durationMs": 6020,
+          "timedOut": false,
+          "outputTail": "shot/model\t[no test files]\n?   \tgithub.com/QueerGlobal/hub-framework/adapter/repository/target\t[no test files]\n?   \tgithub.com/QueerGlobal/hub-framework/adapter/repository/target/keyvalue\t[no test files]\nok  \tgithub.com/QueerGlobal/hub-framework/adapter/repository/target/keyvalue/badger\t0.183s\n?   \tgithub.com/QueerGlobal/hub-framework/adapter/repository/target/model\t[no test files]\n?   \tgithub.com/QueerGlobal/hub-framework/api\t[no test files]\n?   \tgithub.com/QueerGlobal/hub-framework/apps/queerglobal\t[no test files]\n--- FAIL: TestSearchKindFilterOrderingAndPaging (0.01s)\n    app_test.go:262: \n        \tError Trace:\t/tmp/evals-baseline-a-fix-bug-czrjem/workspace/apps/queerglobal/internal/app/app_test.go:262\n        \tError:      \tNot equal: \n        \t            \texpected: []string{\"c9916c33-9989-4243-940a-815009e49c2b\"}\n        \t            \tactual  : []string{\"a148d91d-8cfb-4a75-8926-fc42e96113e8\", \"c9916c33-9989-4243-940a-815009e49c2b\"}\n        \t            \t\n        \t            \tDiff:\n        \t            \t--- Expected\n        \t            \t+++ Actual\n        \t            \t@@ -1,2 +1,3 @@\n        \t            \t-([]string) (len=1) {\n        \t            \t+([]string) (len=2) {\n        \t            \t+ (string) (len=36) \"a148d91d-8cfb-4a75-8926-fc42e96113e8\",\n        \t            \t  (string) (len=36) \"c9916c33-9989-4243-940a-815009e49c2b\"\n        \tTest:       \tTestSearchKindFilterOrderingAndPaging\n2026/12/13 01:24:34 failed to configure hub: open /tmp/TestNewFailsFast2101566381/003/hub.yaml: no such file or directory\n2026/12/13 01:24:34 failed to configure hub: failed to configure aggregate resource: failed to build inbound workflow: failed to get task for step authenticate: BearerTokenAuth (env ADMIN_TOKEN): bearer token is not configured\nFAIL\nFAIL\tgithub.com/QueerGlobal/hub-framework/apps/queerglobal/internal/app\t0.118s\nok  \tgithub.com/QueerGlobal/hub-framework/apps/queerglobal/internal/config\t0.006s\nok  \tgithub.com/QueerGlobal/hub-framework/apps/queerglobal/internal/directory\t0.010s\nok  \tgithub.com/QueerGlobal/hub-framework/apps/queerglobal/internal/httpapi\t0.005s\nok  \tgithub.com/QueerGlobal/hub-framework/apps/queerglobal/internal/resource\t0.005s\n--- FAIL: TestSearchFiltersAndOrders (0.01s)\n    repository_test.go:129: \n        \tError Trace:\t/tmp/evals-baseline-a-fix-bug-czrjem/workspace/apps/queerglobal/internal/store/repository_test.go:129\n        \tError:      \tShould be empty, but was [0xcdb584e6370 0xcdb584e6420]\n        \tTest:       \tTestSearchFiltersAndOrders\n        \tMessages:   \tevery word must match one resource\nFAIL\nFAIL\tgithub.com/QueerGlobal/hub-framework/apps/queerglobal/internal/store\t0.036s\n?   \tgithub.com/QueerGlobal/hub-framework/codegen\t[no test files]\nok  \tgithub.com/QueerGlobal/hub-framework/core/entity\t0.007s\n?   \tgithub.com/QueerGlobal/hub-framework/core/entity/error\t[no test files]\n?   \tgithub.com/QueerGlobal/hub-framework/core/errors\t[no test files]\nok  \tgithub.com/QueerGlobal/hub-framework/core/pathpattern\t0.016s\nok  \tgithub.com/QueerGlobal/hub-framework/core/security\t0.009s\nok  \tgithub.com/QueerGlobal/hub-framework/example/recipe-app\t0.120s\n?   \tgithub.com/QueerGlobal/hub-framework/example/recipe-app/golang/tasks\t[no test files]\n?   \tgithub.com/QueerGlobal/hub-framework/scripts/jsonchema-gen\t[no test files]\nok  \tgithub.com/QueerGlobal/hub-framework/service/logging\t0.007s\nok  \tgithub.com/QueerGlobal/hub-framework/service/remoteforward\t0.015s\n?   \tgithub.com/QueerGlobal/hub-framework/service/target\t[no test files]\n?   \tgithub.com/QueerGlobal/hub-framework/service/target/keyvalue\t[no test files]\nok  \tgithub.com/QueerGlobal/hub-framework/service/target/remotehttpservice\t0.267s\nok  \tgithub.com/QueerGlobal/hub-framework/service/target/route\t0.005s\nok  \tgithub.com/QueerGlobal/hub-framework/service/task/builtin\t0.012s\nok  \tgithub.com/QueerGlobal/hub-framework/service/task/remote\t0.713s\nok  \tgithub.com/QueerGlobal/hub-framework/test/integration\t2.010s\nok  \tgithub.com/QueerGlobal/hub-framework/util\t0.007s\nFAIL\n"
+        }
+      ]
+    }
+  }
+}

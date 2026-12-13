@@ -1,0 +1,114 @@
+# preparing add-endpoint on a in /tmp/evals-baseline-a-add-endpoint-BCE5xl
+# building a
+# starting a on port 9130
+# running hidden cases, then original cases
+# running a own tests
+HOLDS baseline of add-endpoint on stack a
+  ok  builds: build succeeded
+  ok  every hidden case fails: 1/1 failed
+  ok  originals fail only where declared: failing: [], declared: []
+  ok  own tests as declared: own tests pass, declared pass
+  prepare 0 s, grade 8 s
+# preparing add-field on a in /tmp/evals-baseline-a-add-field-lLxMWb
+# building a
+# starting a on port 9130
+# running hidden cases, then original cases
+# running a own tests
+HOLDS baseline of add-field on stack a
+  ok  builds: build succeeded
+  ok  every hidden case fails: 2/2 failed
+  ok  originals fail only where declared: failing: [], declared: []
+  ok  own tests as declared: own tests pass, declared pass
+  prepare 0 s, grade 10 s
+# preparing add-filter on a in /tmp/evals-baseline-a-add-filter-Xcwdvs
+# building a
+# starting a on port 9130
+# running hidden cases, then original cases
+# running a own tests
+HOLDS baseline of add-filter on stack a
+  ok  builds: build succeeded
+  ok  every hidden case fails: 1/1 failed
+  ok  originals fail only where declared: failing: [], declared: []
+  ok  own tests as declared: own tests pass, declared pass
+  prepare 0 s, grade 8 s
+# preparing fix-bug on a in /tmp/evals-baseline-a-fix-bug-czrjem
+# building a
+# starting a on port 9130
+# running hidden cases, then original cases
+# running a own tests
+HOLDS baseline of fix-bug on stack a
+  ok  builds: build succeeded
+  ok  every hidden case fails: 1/1 failed
+  ok  originals fail only where declared: failing: [08-search-and-filter.yaml], declared: [08-search-and-filter.yaml]
+  ok  own tests as declared: own tests fail (go test ./...), declared fail
+  prepare 0 s, grade 7 s
+# preparing tighten-validation on a in /tmp/evals-baseline-a-tighten-validation-KdGft6
+# building a
+# starting a on port 9130
+# running hidden cases, then original cases
+# running a own tests
+HOLDS baseline of tighten-validation on stack a
+  ok  builds: build succeeded
+  ok  every hidden case fails: 2/2 failed
+  ok  originals fail only where declared: failing: [], declared: []
+  ok  own tests as declared: own tests pass, declared pass
+  prepare 0 s, grade 7 s
+# preparing add-endpoint on b in /tmp/evals-baseline-b-add-endpoint-jqIGrn
+# building b
+# starting b on port 9130
+# running hidden cases, then original cases
+# running b own tests
+HOLDS baseline of add-endpoint on stack b
+  ok  builds: build succeeded
+  ok  every hidden case fails: 1/1 failed
+  ok  originals fail only where declared: failing: [], declared: []
+  ok  own tests as declared: own tests pass, declared pass
+  prepare 0 s, grade 20 s
+# preparing add-field on b in /tmp/evals-baseline-b-add-field-twSAZZ
+# building b
+# starting b on port 9130
+# running hidden cases, then original cases
+# running b own tests
+HOLDS baseline of add-field on stack b
+  ok  builds: build succeeded
+  ok  every hidden case fails: 2/2 failed
+  ok  originals fail only where declared: failing: [], declared: []
+  ok  own tests as declared: own tests pass, declared pass
+  prepare 0 s, grade 20 s
+# preparing add-filter on b in /tmp/evals-baseline-b-add-filter-uWwa4B
+# building b
+# starting b on port 9130
+# running hidden cases, then original cases
+# running b own tests
+HOLDS baseline of add-filter on stack b
+  ok  builds: build succeeded
+  ok  every hidden case fails: 1/1 failed
+  ok  originals fail only where declared: failing: [], declared: []
+  ok  own tests as declared: own tests pass, declared pass
+  prepare 0 s, grade 20 s
+# preparing fix-bug on b in /tmp/evals-baseline-b-fix-bug-TdHMjc
+# building b
+# starting b on port 9130
+# running hidden cases, then original cases
+# running b own tests
+HOLDS baseline of fix-bug on stack b
+  ok  builds: build succeeded
+  ok  every hidden case fails: 1/1 failed
+  ok  originals fail only where declared: failing: [08-search-and-filter.yaml], declared: [08-search-and-filter.yaml]
+  ok  own tests as declared: own tests fail (edge tests), declared fail
+  prepare 0 s, grade 20 s
+# preparing tighten-validation on b in /tmp/evals-baseline-b-tighten-validation-IGR1df
+# building b
+# starting b on port 9130
+# running hidden cases, then original cases
+# running b own tests
+HOLDS baseline of tighten-validation on stack b
+  ok  builds: build succeeded
+  ok  every hidden case fails: 2/2 failed
+  ok  originals fail only where declared: failing: [], declared: []
+  ok  own tests as declared: own tests pass, declared pass
+  prepare 0 s, grade 20 s
+
+real	2m26.008s
+user	3m21.798s
+sys	0m42.645s

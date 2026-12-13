@@ -17,26 +17,34 @@ export interface DependencyProvisioner {
   provision(workspaceDir: string): Promise<void>;
 }
 
+/** Environment variable that turns hard links off: `EVALS_COPY_DEPS=1`. */
+export const COPY_DEPS_ENV = 'EVALS_COPY_DEPS';
+
 /**
  * Copies an already-installed folder (such as `node_modules`) into the
- * workspace as hard links: fast, no network, and isolated enough because
- * package managers replace files rather than edit them in place. Falls
- * back to a full copy when hard links are not possible (another device).
+ * workspace. By default as hard links: fast and no network, and isolated
+ * enough because package managers replace files rather than edit them in
+ * place. A solver that edits an installed file in place would change the
+ * source folder too, so `{ copy: true }` (or `EVALS_COPY_DEPS=1`) makes a
+ * full copy instead. Also falls back to a full copy when hard links are
+ * not possible (another device).
  */
 export class LinkedDirectoryCopy implements DependencyProvisioner {
   readonly #runner: ProcessRunner;
   readonly #from: string;
   readonly #to: string;
+  readonly #copy: boolean;
 
   /** @param to path relative to the workspace root */
-  constructor(runner: ProcessRunner, from: string, to: string) {
+  constructor(runner: ProcessRunner, from: string, to: string, options: { copy?: boolean } = {}) {
     this.#runner = runner;
     this.#from = from;
     this.#to = to;
+    this.#copy = options.copy ?? process.env[COPY_DEPS_ENV] === '1';
   }
 
   describe(): string {
-    return `${this.#to} linked from ${this.#from}`;
+    return `${this.#to} ${this.#copy ? 'copied' : 'linked'} from ${this.#from}`;
   }
 
   async provision(workspaceDir: string): Promise<void> {
@@ -46,9 +54,11 @@ export class LinkedDirectoryCopy implements DependencyProvisioner {
     const target = join(workspaceDir, this.#to);
     await rm(target, { recursive: true, force: true });
     await mkdir(dirname(target), { recursive: true });
-    const linked = await this.#runner.run({ label: 'cp -al', command: 'cp', args: ['-al', this.#from, target], cwd: workspaceDir });
-    if (linked.succeeded) return;
-    await rm(target, { recursive: true, force: true });
+    if (!this.#copy) {
+      const linked = await this.#runner.run({ label: 'cp -al', command: 'cp', args: ['-al', this.#from, target], cwd: workspaceDir });
+      if (linked.succeeded) return;
+      await rm(target, { recursive: true, force: true });
+    }
     const copied = await this.#runner.run({ label: 'cp -a', command: 'cp', args: ['-a', this.#from, target], cwd: workspaceDir });
     if (!copied.succeeded) throw new DependencyProvisionError(`could not copy ${this.#from}: ${copied.outputTail}`);
   }

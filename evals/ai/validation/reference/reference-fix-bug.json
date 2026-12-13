@@ -1,0 +1,44 @@
+{
+  "solution": {
+    "subject": "reference solution of fix-bug",
+    "holds": true,
+    "checks": [
+      {
+        "name": "every hidden case passes",
+        "ok": true,
+        "detail": "1/1 passed "
+      },
+      {
+        "name": "every original passes",
+        "ok": true,
+        "detail": "9/9 passed "
+      }
+    ]
+  },
+  "baseline": {
+    "subject": "baseline of fix-bug on stack reference",
+    "holds": true,
+    "checks": [
+      {
+        "name": "builds",
+        "ok": true,
+        "detail": "build succeeded"
+      },
+      {
+        "name": "every hidden case fails",
+        "ok": true,
+        "detail": "1/1 failed"
+      },
+      {
+        "name": "originals fail only where declared",
+        "ok": true,
+        "detail": "failing: [08-search-and-filter.yaml], declared: [08-search-and-filter.yaml]"
+      },
+      {
+        "name": "own tests as declared",
+        "ok": true,
+        "detail": "own tests pass, declared pass"
+      }
+    ]
+  }
+}

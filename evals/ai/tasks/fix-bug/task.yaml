@@ -8,8 +8,8 @@ prompt: |
   > Searching for a single word seems fine.
 
   The documented behaviour of the HTTP API is: `GET /api/resource?q=<words>` returns approved
-  resources whose title or description contains **every** word, ignoring case (see the contract in
-  `conformance/README.md`).
+  resources whose title or description contains **every** word, ignoring case (this is the HTTP
+  contract; where its README lives is listed under "Where things live").
 
   Find the cause and fix it. Searching with one word, the `kind` filter, newest-first order and
   everything else must keep working.
@@ -22,6 +22,7 @@ hints:
       `apps/queerglobal/internal/directory` (use cases) -> `apps/queerglobal/internal/store` (repository)
       -> the hub's document store `adapter/repository/document` (SQLite adapter in
       `adapter/repository/document/sqlitestore`).
+    - The contract text is in `conformance/README.md`.
   b: |
     - A list request goes through the hub library in `vendor/hub-framework/edge/src`: `http/` (routing)
       -> `service/query-parser.ts` and `service/aggregate-service.ts` -> the repository

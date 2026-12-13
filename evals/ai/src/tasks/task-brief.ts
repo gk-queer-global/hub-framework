@@ -10,11 +10,13 @@ export class TaskBrief {
   readonly #task: TaskDefinition;
   readonly #stack: StackId;
   readonly #guide: string;
+  readonly #contractCasesPath: string;
 
-  constructor(task: TaskDefinition, stack: StackId, guide: string) {
+  constructor(task: TaskDefinition, stack: StackId, guide: string, contractCasesPath: string) {
     this.#task = task;
     this.#stack = stack;
     this.#guide = guide;
+    this.#contractCasesPath = contractCasesPath;
   }
 
   render(): string {
@@ -34,7 +36,7 @@ export class TaskBrief {
       '## How your work is checked',
       '',
       '- Hidden HTTP tests check the behaviour described above against a freshly built server with an empty database.',
-      '- The existing HTTP contract suite (the nine cases in `conformance/cases`) must still pass. Do not edit those cases; the grader uses its own copy.',
+      `- The existing HTTP contract suite (the nine cases in \`${this.#contractCasesPath}\`) must still pass. Do not edit those cases; the grader uses its own copy.`,
       "- The project's existing test suites must still pass. Adding tests for your change is encouraged.",
       '- Code quality is reviewed separately: fit with the existing object model, tests added, readability.',
       '- Leave your change in this folder. Committing is optional; the grader reads the working tree.',
