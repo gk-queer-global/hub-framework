@@ -1,0 +1,36 @@
+name: edge (TypeScript hub)
+
+on:
+  push:
+    branches: [main]
+    paths: ['edge/**', 'aggregates/**', 'example/recipe-app/aggregates/**', '.github/workflows/edge.yml']
+  pull_request:
+    paths: ['edge/**', 'aggregates/**', 'example/recipe-app/aggregates/**', '.github/workflows/edge.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  edge:
+    name: edge (typecheck, build, unit, integration in workerd)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: edge
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          # React Router 8 and the edge package need Node 22.22 or later.
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: edge/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run build
+      - name: unit tests (Node)
+        run: npm run test:unit
+      - name: integration tests (workerd + local D1 via @cloudflare/vitest-plugin)
+        run: npm run test:integration
+      - run: npm audit --omit=dev --audit-level=high
