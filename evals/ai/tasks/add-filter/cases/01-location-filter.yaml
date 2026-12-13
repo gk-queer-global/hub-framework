@@ -1,0 +1,59 @@
+name: location filter keeps approved resources whose location contains the text, ignoring case
+steps:
+  - name: submit medical resource in downtown Albany
+    request: { method: POST, path: /api/resource, json: { title: "Walk-in clinic ${CASE_ID}", kind: medical, location: "Downtown Albany, NY" } }
+    expect: { status: 201 }
+    save: { clinicId: id }
+  - name: submit housing resource in albany county
+    request: { method: POST, path: /api/resource, json: { title: "Host homes ${CASE_ID}", kind: housing, location: "albany county" } }
+    expect: { status: 201 }
+    save: { housingId: id }
+  - name: submit medical resource in Troy
+    request: { method: POST, path: /api/resource, json: { title: "Pharmacy ${CASE_ID}", kind: medical, location: "Troy, NY" } }
+    expect: { status: 201 }
+    save: { troyId: id }
+  - name: submit medical resource without a location
+    request: { method: POST, path: /api/resource, json: { title: "Telehealth ${CASE_ID}", kind: medical } }
+    expect: { status: 201 }
+    save: { onlineId: id }
+  - name: submit an Albany resource that stays pending
+    request: { method: POST, path: /api/resource, json: { title: "Pending Albany listing ${CASE_ID}", kind: medical, location: "Albany" } }
+    expect: { status: 201 }
+    save: { pendingId: id }
+  - name: approve clinic
+    request: { method: POST, path: "/api/resource/${clinicId}/approve", auth: admin }
+    expect: { status: 200 }
+  - name: approve housing
+    request: { method: POST, path: "/api/resource/${housingId}/approve", auth: admin }
+    expect: { status: 200 }
+  - name: approve troy
+    request: { method: POST, path: "/api/resource/${troyId}/approve", auth: admin }
+    expect: { status: 200 }
+  - name: approve online
+    request: { method: POST, path: "/api/resource/${onlineId}/approve", auth: admin }
+    expect: { status: 200 }
+  - name: location filter ignores case and matches part of the location
+    request: { method: GET, path: "/api/resource?location=ALBANY&q=${CASE_ID}" }
+    expect:
+      status: 200
+      json:
+        total: 2
+        items:
+          $length: 2
+          $contains: { id: "${clinicId}" }
+          $notContains: { id: "${troyId}" }
+  - name: newest first
+    request: { method: GET, path: "/api/resource?location=albany&q=${CASE_ID}" }
+    expect: { status: 200, json: { items: [ { id: "${housingId}" }, { id: "${clinicId}" } ], total: 2 } }
+  - name: combines with kind
+    request: { method: GET, path: "/api/resource?location=Albany&kind=housing&q=${CASE_ID}" }
+    expect: { status: 200, json: { items: [ { id: "${housingId}", kind: housing } ], total: 1 } }
+  - name: another place
+    request: { method: GET, path: "/api/resource?location=troy&q=${CASE_ID}" }
+    expect: { status: 200, json: { items: [ { id: "${troyId}" } ], total: 1 } }
+  - name: no match
+    request: { method: GET, path: "/api/resource?location=Schenectady&q=${CASE_ID}" }
+    expect: { status: 200, json: { items: { $length: 0 }, total: 0 } }
+  - name: empty location parameter changes nothing
+    request: { method: GET, path: "/api/resource?location=&q=${CASE_ID}" }
+    expect: { status: 200, json: { items: { $length: 4 }, total: 4 } }

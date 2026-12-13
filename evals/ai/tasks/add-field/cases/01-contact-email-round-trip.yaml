@@ -1,0 +1,25 @@
+name: contactEmail is accepted, stored and returned on submit, read and list
+steps:
+  - name: submit with a contact email
+    request:
+      method: POST
+      path: /api/resource
+      json: { title: "Peer support line ${CASE_ID}", kind: community, contactEmail: "help.${CASE_ID}@example.org" }
+    expect:
+      status: 201
+      json: { status: pending, title: "Peer support line ${CASE_ID}", contactEmail: "help.${CASE_ID}@example.org", id: { $type: string } }
+    save: { resourceId: id }
+  - name: admin read returns it
+    request: { method: GET, path: "/api/resource/${resourceId}", auth: admin }
+    expect: { status: 200, json: { id: "${resourceId}", contactEmail: "help.${CASE_ID}@example.org" } }
+  - name: approve
+    request: { method: POST, path: "/api/resource/${resourceId}/approve", auth: admin }
+    expect: { status: 200, json: { id: "${resourceId}", status: approved } }
+  - name: public read returns it
+    request: { method: GET, path: "/api/resource/${resourceId}" }
+    expect: { status: 200, json: { id: "${resourceId}", contactEmail: "help.${CASE_ID}@example.org" } }
+  - name: public list items carry it
+    request: { method: GET, path: "/api/resource?q=${CASE_ID}" }
+    expect:
+      status: 200
+      json: { items: { $contains: { id: "${resourceId}", contactEmail: "help.${CASE_ID}@example.org" } }, total: 1 }

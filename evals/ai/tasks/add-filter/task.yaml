@@ -1,0 +1,38 @@
+id: add-filter
+title: Filter the resource list by location
+prompt: |
+  People looking for help want to narrow the public directory to their area. Add a `location`
+  filter to the resource list.
+
+  Behaviour of the HTTP API:
+
+  - `GET /api/resource?location=<text>` returns only approved resources whose `location` contains
+    `<text>`, ignoring case. `location=albany` matches "Albany, NY" and "Downtown ALBANY". Resources
+    without a location never match.
+  - It combines with the existing parameters: `q` (words in title or description) and `kind` must
+    also hold when given, and only approved resources are listed, as today.
+  - `total` counts the matching resources, as today. Results stay newest first.
+  - Without `location` (or with an empty value) the list behaves exactly as before.
+
+  Done when `GET /api/resource?location=albany&kind=housing` returns only approved housing
+  resources whose location contains "albany" in any case, and every existing test still passes.
+hints:
+  a: |
+    - Query parameters: `apps/queerglobal/internal/httpapi/query.go` (`ParseListQuery`) builds
+      `resource.Criteria` (`apps/queerglobal/internal/resource/criteria.go`).
+    - Use cases: `apps/queerglobal/internal/directory`. Storage: `apps/queerglobal/internal/store/repository.go`
+      translates criteria into a `document.Query` for the hub's document store
+      (`adapter/repository/document`, SQLite adapter in `adapter/repository/document/sqlitestore`).
+  b: |
+    - List queries are handled by the hub library in `vendor/hub-framework/edge/src`: `service/query-parser.ts`
+      reads parameters into `domain/list-query.ts`; `persistence/d1/d1-aggregate-repository.ts` (and the
+      in-memory repository in `persistence/memory/`) run them.
+    - Which body fields can be searched and filtered is declared per aggregate in
+      `aggregates/resource.aggregate.yaml` (the `query:` block; its `filters` are exact matches today),
+      read by `edge/src/descriptor/`.
+hiddenCases: cases
+notes: |
+  Both stacks have exact-match filters only (Go: Criteria.kind; B: descriptor `filters`), so both need
+  a new kind of filter (substring, case-insensitive). The obvious shortcut on B, adding `location`
+  to the descriptor's exact-match `filters`, fails the case-insensitive and substring steps, which is
+  intended. Unicode case folding is not tested: only ASCII text is used.

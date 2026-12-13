@@ -1,0 +1,24 @@
+# Where each prototype's code comes from. Relative paths are relative to this
+# file. Refs are pinned so every round starts from the same code; change a ref
+# only when a stack moves on, and re-run `check-baseline all all` after.
+# Override a repository path per machine with EVALS_REPO_<ID>
+# (for example EVALS_REPO_B=/src/qg-application).
+stacks:
+  a:
+    name: "A, existing stack: Go hub (hub-framework apps/queerglobal)"
+    adapter: go-hub
+    repo: ../..
+    ref: 7c4ab11f2bb8751f99659843a6f97c32e4fcc40e
+    exclude: [evals]
+  b:
+    name: "B, proposed stack: React Router on Cloudflare Workers + D1 (qg-application)"
+    adapter: cloudflare-worker
+    repo: ../../../qg-application
+    ref: 1c46f46efb725e519dc6003b7626109fa9e4e45e
+    submodules: [vendor/hub-framework]
+
+# Installed runner dependencies are linked into each workspace so solvers can
+# run the contract suite offline.
+conformanceRunner: ../../conformance/runner
+# PASS_TO_PASS cases come from here, never from the workspace.
+originalCases: ../../conformance/cases

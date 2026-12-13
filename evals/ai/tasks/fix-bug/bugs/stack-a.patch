@@ -1,0 +1,22 @@
+--- a/adapter/repository/document/sqlitestore/collection.go
++++ b/adapter/repository/document/sqlitestore/collection.go
+@@ -121,14 +121,18 @@
+ 		conditions = append(conditions, fmt.Sprintf("json_extract(data, '$.%s') = ?", filter.Field))
+ 		args = append(args, filter.Value)
+ 	}
++	var wordConditions []string
+ 	for _, word := range query.Words {
+ 		word = normalise(word)
+ 		if word == "" {
+ 			continue
+ 		}
+-		conditions = append(conditions, "instr(search_text, ?) > 0")
++		wordConditions = append(wordConditions, "instr(search_text, ?) > 0")
+ 		args = append(args, word)
+ 	}
++	if len(wordConditions) > 0 {
++		conditions = append(conditions, "("+strings.Join(wordConditions, " OR ")+")")
++	}
+ 	if len(conditions) == 0 {
+ 		return "", args
+ 	}

@@ -1,0 +1,16 @@
+--- a/vendor/hub-framework/edge/src/persistence/d1/d1-aggregate-repository.ts
++++ b/vendor/hub-framework/edge/src/persistence/d1/d1-aggregate-repository.ts
+@@ -66,10 +66,12 @@
+       conditions.push(`${bodyFieldExpression(field)} = ?`);
+       values.push(value);
+     }
++    const wordConditions: string[] = [];
+     for (const word of query.words) {
+-      conditions.push('instr(search_text, ?) > 0');
++      wordConditions.push('instr(search_text, ?) > 0');
+       values.push(word);
+     }
++    if (wordConditions.length > 0) conditions.push(`(${wordConditions.join(' OR ')})`);
+     const where = conditions.join(' AND ');
+     const [count, rows] = await this.db.batch<Record<string, unknown>>([
+       this.db.prepare(`SELECT COUNT(*) AS total FROM ${this.#table} WHERE ${where}`).bind(...values),

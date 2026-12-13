@@ -1,0 +1,35 @@
+name: a search for several words returns only resources containing every word
+steps:
+  - name: submit a youth shelter
+    request: { method: POST, path: /api/resource, json: { title: "Youth shelter ${CASE_ID}", kind: housing, description: "Beds for young people" } }
+    expect: { status: 201 }
+    save: { youthShelterId: id }
+  - name: submit a youth soccer league
+    request: { method: POST, path: /api/resource, json: { title: "Youth soccer league ${CASE_ID}", kind: community } }
+    expect: { status: 201 }
+    save: { soccerId: id }
+  - name: submit a family shelter
+    request: { method: POST, path: /api/resource, json: { title: "Family shelter ${CASE_ID}", kind: housing, description: "Rooms for parents and kids" } }
+    expect: { status: 201 }
+    save: { familyShelterId: id }
+  - name: approve youth shelter
+    request: { method: POST, path: "/api/resource/${youthShelterId}/approve", auth: admin }
+    expect: { status: 200 }
+  - name: approve soccer league
+    request: { method: POST, path: "/api/resource/${soccerId}/approve", auth: admin }
+    expect: { status: 200 }
+  - name: approve family shelter
+    request: { method: POST, path: "/api/resource/${familyShelterId}/approve", auth: admin }
+    expect: { status: 200 }
+  - name: two words match only the resource containing both
+    request: { method: GET, path: "/api/resource?q=youth%20shelter%20${CASE_ID}" }
+    expect: { status: 200, json: { items: [ { id: "${youthShelterId}" } ], total: 1 } }
+  - name: words may come from title and description and any case
+    request: { method: GET, path: "/api/resource?q=PARENTS%20family%20${CASE_ID}" }
+    expect: { status: 200, json: { items: [ { id: "${familyShelterId}" } ], total: 1 } }
+  - name: a word nobody has gives nothing, even next to a common word
+    request: { method: GET, path: "/api/resource?q=shelter%20zebra%20${CASE_ID}" }
+    expect: { status: 200, json: { items: { $length: 0 }, total: 0 } }
+  - name: one word still matches every resource containing it, newest first
+    request: { method: GET, path: "/api/resource?q=${CASE_ID}" }
+    expect: { status: 200, json: { items: [ { id: "${familyShelterId}" }, { id: "${soccerId}" }, { id: "${youthShelterId}" } ], total: 3 } }

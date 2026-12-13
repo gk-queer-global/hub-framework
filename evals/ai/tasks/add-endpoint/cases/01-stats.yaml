@@ -1,0 +1,59 @@
+name: stats count approved resources per kind, and pending ones for admins only
+steps:
+  - name: empty directory, anonymous
+    request: { method: GET, path: /api/resource/stats }
+    expect:
+      status: 200
+      json:
+        approved: 0
+        pending: { $type: undefined }
+        byKind: { medical: 0, financial: 0, business: 0, event: 0, legal: 0, housing: 0, community: 0 }
+  - name: submit medical one
+    request: { method: POST, path: /api/resource, json: { title: "Clinic one ${CASE_ID}", kind: medical } }
+    expect: { status: 201 }
+    save: { medicalOne: id }
+  - name: submit medical two (stays pending)
+    request: { method: POST, path: /api/resource, json: { title: "Clinic two ${CASE_ID}", kind: medical } }
+    expect: { status: 201 }
+  - name: submit housing
+    request: { method: POST, path: /api/resource, json: { title: "Host homes ${CASE_ID}", kind: housing } }
+    expect: { status: 201 }
+    save: { housing: id }
+  - name: submit legal (rejected)
+    request: { method: POST, path: /api/resource, json: { title: "Spam legal ${CASE_ID}", kind: legal } }
+    expect: { status: 201 }
+    save: { legal: id }
+  - name: submit event (stays pending)
+    request: { method: POST, path: /api/resource, json: { title: "Pride picnic ${CASE_ID}", kind: event } }
+    expect: { status: 201 }
+  - name: approve medical one
+    request: { method: POST, path: "/api/resource/${medicalOne}/approve", auth: admin }
+    expect: { status: 200 }
+  - name: approve housing
+    request: { method: POST, path: "/api/resource/${housing}/approve", auth: admin }
+    expect: { status: 200 }
+  - name: reject legal
+    request: { method: POST, path: "/api/resource/${legal}/reject", auth: admin }
+    expect: { status: 200 }
+  - name: admin sees approved, pending and per-kind counts
+    request: { method: GET, path: /api/resource/stats, auth: admin }
+    expect:
+      status: 200
+      json:
+        approved: 2
+        pending: 2
+        byKind: { medical: 1, financial: 0, business: 0, event: 0, legal: 0, housing: 1, community: 0 }
+  - name: anonymous caller gets no pending key
+    request: { method: GET, path: /api/resource/stats }
+    expect:
+      status: 200
+      json:
+        approved: 2
+        pending: { $type: undefined }
+        byKind: { medical: 1, housing: 1, legal: 0, event: 0 }
+  - name: wrong token is treated as anonymous, not refused
+    request: { method: GET, path: /api/resource/stats, auth: wrong }
+    expect: { status: 200, json: { approved: 2, pending: { $type: undefined } } }
+  - name: reading a resource by id still works
+    request: { method: GET, path: "/api/resource/${housing}" }
+    expect: { status: 200, json: { id: "${housing}", status: approved } }
