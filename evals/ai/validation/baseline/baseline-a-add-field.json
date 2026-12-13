@@ -1,0 +1,160 @@
+{
+  "verdict": {
+    "subject": "baseline of add-field on stack a",
+    "holds": true,
+    "checks": [
+      {
+        "name": "builds",
+        "ok": true,
+        "detail": "build succeeded"
+      },
+      {
+        "name": "every hidden case fails",
+        "ok": true,
+        "detail": "2/2 failed"
+      },
+      {
+        "name": "originals fail only where declared",
+        "ok": true,
+        "detail": "failing: [], declared: []"
+      },
+      {
+        "name": "own tests as declared",
+        "ok": true,
+        "detail": "own tests pass, declared pass"
+      }
+    ]
+  },
+  "prepareMs": 116,
+  "result": {
+    "format": 1,
+    "stack": "a",
+    "task": "add-field",
+    "resolved": false,
+    "parts": {
+      "build": true,
+      "failToPass": false,
+      "passToPass": true,
+      "ownTests": true
+    },
+    "workspace": "/tmp/evals-baseline-a-add-field-lLxMWb/workspace",
+    "gradedAt": "2026-12-13T01:24:12.574Z",
+    "timings": {
+      "buildMs": 1442,
+      "startMs": 210,
+      "conformanceMs": 45,
+      "ownTestsMs": 7959,
+      "totalMs": 9701
+    },
+    "change": {
+      "filesChanged": 0,
+      "insertions": 0,
+      "deletions": 0,
+      "files": []
+    },
+    "solver": {},
+    "build": {
+      "succeeded": true,
+      "durationMs": 1442,
+      "outcomes": [
+        {
+          "label": "go build",
+          "command": "go build -o /tmp/evals-grade-a-8Vcoxa/queerglobal ./apps/queerglobal",
+          "exitCode": 0,
+          "succeeded": true,
+          "durationMs": 1442,
+          "timedOut": false,
+          "outputTail": ""
+        }
+      ]
+    },
+    "failToPass": {
+      "label": "hidden",
+      "passed": 0,
+      "total": 2,
+      "allPassed": false,
+      "cases": [
+        {
+          "file": "01-contact-email-round-trip.yaml",
+          "name": "contactEmail is accepted, stored and returned on submit, read and list",
+          "passed": false,
+          "failure": "step \"submit with a contact email\": status: expected 201, got 400: {\"error\":\"validation\",\"details\":[{\"path\":\"\",\"keyword\":\"additionalProperties\",\"message\":\"additional properties 'contactEmail' not allowed\"}]}; $.status: expected \"pending\", got undefined; $.title: expected \"Peer support line hae5b4a3c1\", got undefined; $.contactEmail: expected \"help.hae5b4a3c1@example.org\", got undefined; $.id: expected type string, got undefined"
+        },
+        {
+          "file": "02-contact-email-validation.yaml",
+          "name": "invalid contactEmail values are refused, valid ones accepted",
+          "passed": false,
+          "failure": "step \"a valid contact email is accepted\": status: expected 201, got 400: {\"error\":\"validation\",\"details\":[{\"path\":\"\",\"keyword\":\"additionalProperties\",\"message\":\"additional properties 'contactEmail' not allowed\"}]}; $.contactEmail: expected \"desk@foodbank.example\", got undefined"
+        }
+      ]
+    },
+    "passToPass": {
+      "label": "original",
+      "passed": 9,
+      "total": 9,
+      "allPassed": true,
+      "cases": [
+        {
+          "file": "01-health.yaml",
+          "name": "health check answers",
+          "passed": true
+        },
+        {
+          "file": "02-submit-pending.yaml",
+          "name": "a submitted resource starts as pending and is hidden from the public",
+          "passed": true
+        },
+        {
+          "file": "03-validation.yaml",
+          "name": "submissions that break the schema are refused",
+          "passed": true
+        },
+        {
+          "file": "04-approve-flow.yaml",
+          "name": "an approved resource becomes public",
+          "passed": true
+        },
+        {
+          "file": "05-reject-flow.yaml",
+          "name": "a rejected resource stays hidden",
+          "passed": true
+        },
+        {
+          "file": "06-admin-auth.yaml",
+          "name": "admin actions need a valid admin token",
+          "passed": true
+        },
+        {
+          "file": "07-not-found.yaml",
+          "name": "unknown ids are not found",
+          "passed": true
+        },
+        {
+          "file": "08-search-and-filter.yaml",
+          "name": "search and kind filter return only matching approved resources",
+          "passed": true
+        },
+        {
+          "file": "09-method-not-allowed.yaml",
+          "name": "records cannot be deleted",
+          "passed": true
+        }
+      ]
+    },
+    "ownTests": {
+      "succeeded": true,
+      "durationMs": 7959,
+      "outcomes": [
+        {
+          "label": "go test ./...",
+          "command": "go test ./...",
+          "exitCode": 0,
+          "succeeded": true,
+          "durationMs": 7959,
+          "timedOut": false,
+          "outputTail": "?   \tgithub.com/QueerGlobal/hub-framework/adapter/config/model\t[no test files]\nok  \tgithub.com/QueerGlobal/hub-framework/adapter/config/yaml\t0.036s\nok  \tgithub.com/QueerGlobal/hub-framework/adapter/handler/middleware\t0.005s\nok  \tgithub.com/QueerGlobal/hub-framework/adapter/handler/requesthandler\t0.211s\nok  \tgithub.com/QueerGlobal/hub-framework/adapter/repository/document\t0.009s\nok  \tgithub.com/QueerGlobal/hub-framework/adapter/repository/document/sqlitestore\t0.095s\n?   \tgithub.com/QueerGlobal/hub-framework/adapter/repository/snapshot\t[no test files]\n?   \tgithub.com/QueerGlobal/hub-framework/adapter/repository/snapshot/model\t[no test files]\n?   \tgithub.com/QueerGlobal/hub-framework/adapter/repository/target\t[no test files]\n?   \tgithub.com/QueerGlobal/hub-framework/adapter/repository/target/keyvalue\t[no test files]\nok  \tgithub.com/QueerGlobal/hub-framework/adapter/repository/target/keyvalue/badger\t0.228s\n?   \tgithub.com/QueerGlobal/hub-framework/adapter/repository/target/model\t[no test files]\n?   \tgithub.com/QueerGlobal/hub-framework/api\t[no test files]\n?   \tgithub.com/QueerGlobal/hub-framework/apps/queerglobal\t[no test files]\nok  \tgithub.com/QueerGlobal/hub-framework/apps/queerglobal/internal/app\t0.204s\nok  \tgithub.com/QueerGlobal/hub-framework/apps/queerglobal/internal/config\t0.004s\nok  \tgithub.com/QueerGlobal/hub-framework/apps/queerglobal/internal/directory\t0.009s\nok  \tgithub.com/QueerGlobal/hub-framework/apps/queerglobal/internal/httpapi\t0.005s\nok  \tgithub.com/QueerGlobal/hub-framework/apps/queerglobal/internal/resource\t0.007s\nok  \tgithub.com/QueerGlobal/hub-framework/apps/queerglobal/internal/store\t0.036s\n?   \tgithub.com/QueerGlobal/hub-framework/codegen\t[no test files]\nok  \tgithub.com/QueerGlobal/hub-framework/core/entity\t0.007s\n?   \tgithub.com/QueerGlobal/hub-framework/core/entity/error\t[no test files]\n?   \tgithub.com/QueerGlobal/hub-framework/core/errors\t[no test files]\nok  \tgithub.com/QueerGlobal/hub-framework/core/pathpattern\t0.010s\nok  \tgithub.com/QueerGlobal/hub-framework/core/security\t0.015s\nok  \tgithub.com/QueerGlobal/hub-framework/example/recipe-app\t0.128s\n?   \tgithub.com/QueerGlobal/hub-framework/example/recipe-app/golang/tasks\t[no test files]\n?   \tgithub.com/QueerGlobal/hub-framework/scripts/jsonchema-gen\t[no test files]\nok  \tgithub.com/QueerGlobal/hub-framework/service/logging\t0.014s\nok  \tgithub.com/QueerGlobal/hub-framework/service/remoteforward\t0.029s\n?   \tgithub.com/QueerGlobal/hub-framework/service/target\t[no test files]\n?   \tgithub.com/QueerGlobal/hub-framework/service/target/keyvalue\t[no test files]\nok  \tgithub.com/QueerGlobal/hub-framework/service/target/remotehttpservice\t0.280s\nok  \tgithub.com/QueerGlobal/hub-framework/service/target/route\t0.011s\nok  \tgithub.com/QueerGlobal/hub-framework/service/task/builtin\t0.013s\nok  \tgithub.com/QueerGlobal/hub-framework/service/task/remote\t0.714s\nok  \tgithub.com/QueerGlobal/hub-framework/test/integration\t2.011s\nok  \tgithub.com/QueerGlobal/hub-framework/util\t0.011s\n"
+        }
+      ]
+    }
+  }
+}

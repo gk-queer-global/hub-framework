@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
@@ -106,5 +106,29 @@ describe('workspace preparation on a small git repository', () => {
       new WorkspacePreparer(runner).prepare({ stack: StackId.of('a'), source: new GitArchiveSource(runner, { repo, ref }), dependencies: new DependencyPlan([]), guide: 'g', contractCasesPath: 'c' }, task(), dir),
       WorkspaceNotEmptyError,
     );
+  });
+});
+
+describe('dependency provisioning', () => {
+  it('hard-links by default and makes independent copies on request', async () => {
+    const base = await mkdtemp(join(tmpdir(), 'evals-deps-test-'));
+    try {
+      await mkdir(join(base, 'installed/pkg'), { recursive: true });
+      await writeFile(join(base, 'installed/pkg/index.js'), 'original\n');
+      const linkedDir = join(base, 'linked');
+      const copiedDir = join(base, 'copied');
+      await mkdir(linkedDir);
+      await mkdir(copiedDir);
+
+      await new LinkedDirectoryCopy(runner, join(base, 'installed'), 'node_modules', { copy: false }).provision(linkedDir);
+      await new LinkedDirectoryCopy(runner, join(base, 'installed'), 'node_modules', { copy: true }).provision(copiedDir);
+      const source = await stat(join(base, 'installed/pkg/index.js'));
+
+      assert.equal((await stat(join(linkedDir, 'node_modules/pkg/index.js'))).ino, source.ino);
+      assert.notEqual((await stat(join(copiedDir, 'node_modules/pkg/index.js'))).ino, source.ino);
+      assert.equal(await readFile(join(copiedDir, 'node_modules/pkg/index.js'), 'utf8'), 'original\n');
+    } finally {
+      await rm(base, { recursive: true, force: true });
+    }
   });
 });
