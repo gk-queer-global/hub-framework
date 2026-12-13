@@ -1,0 +1,937 @@
+diff --git a/aggregates/resource.aggregate.yaml b/aggregates/resource.aggregate.yaml
+index 158a761..e565d54 100644
+--- a/aggregates/resource.aggregate.yaml
++++ b/aggregates/resource.aggregate.yaml
+@@ -1,5 +1,5 @@
+ # The Resource aggregate, in the hub's descriptor format (Go hub YAML plus the
+-# edge hub's lifecycle and query blocks). Loaded at build time by the
++# edge hub's lifecycle, query and normalize blocks). Loaded at build time by the
+ # hubDescriptors() Vite plugin from @queerglobal/hub-edge/vite.
+ apiVersion: v1
+ specType: Aggregate
+@@ -19,6 +19,9 @@ spec:
+   query:
+     search: [title, description]
+     filters: [kind]
++  normalize:
++    # Trimmed before validation, so the length rules hold for the stored title.
++    - { field: title, apply: [trim] }
+   handlers:
+     - methods: [GET, POST]
+       inbound:
+diff --git a/docs/manual-test-steps.md b/docs/manual-test-steps.md
+index 1d25ef3..83f080f 100644
+--- a/docs/manual-test-steps.md
++++ b/docs/manual-test-steps.md
+@@ -127,22 +127,35 @@ first deploy, with JavaScript both on and off.
+     with `?status=pending`.
+     **Expected:** the cookie does not authorize the API; pending items stay
+     hidden unless `Authorization: Bearer <token>` is sent.
++28. Submit titles with white space around them:
++    ```sh
++    curl -s http://localhost:8787/api/resource -H 'Content-Type: application/json' \
++      -d '{"title": "  Manual   trim test \t", "kind": "community"}'
++    curl -s http://localhost:8787/api/resource -H 'Content-Type: application/json' \
++      -d '{"title": "  ab  ", "kind": "community"}'
++    curl -s http://localhost:8787/api/resource -H 'Content-Type: application/json' \
++      -d '{"title": "     ", "kind": "community"}'
++    ```
++    **Expected:** the first answers `201` with `"title":"Manual   trim test"`
++    (outer white space gone, inner spaces kept), and the admin queue shows that
++    title. The second and third answer `400` with `"error":"validation"` and a
++    `details` entry for `/title`.
+ 
+ ## Accessibility spot checks
+ 
+-28. Zoom to 200% and use a 320 px wide window.
++29. Zoom to 200% and use a 320 px wide window.
+     **Expected:** no horizontal scrolling, nothing cut off.
+-29. With a screen reader (VoiceOver or NVDA), submit the invalid form in
++30. With a screen reader (VoiceOver or NVDA), submit the invalid form in
+     step 12.
+     **Expected:** the error box is announced; each field announces its error.
+-30. Search in the directory with a screen reader running.
++31. Search in the directory with a screen reader running.
+     **Expected:** the result count is announced (it is a polite live region).
+ 
+ ## What is automated
+ 
+-- Steps 3, 5–9, 11–12, 14, 16–23, 25–27: `npm run test:e2e` (HTML-level, against
++- Steps 3, 5–9, 11–12, 14, 16–23, 25–28: `npm run test:e2e` (HTML-level, against
+   `wrangler dev` and local D1) plus the conformance suite.
+ - Steps 4, 12–13 (with JavaScript), 14, 16, 21 and axe WCAG 2.1 AA scans:
+   `npm run test:browser` (Playwright, CI only; not run where this was built).
+-- Steps 10, 15, 24, 28–30 are manual only, or covered at a lower level
++- Steps 10, 15, 24, 29–31 are manual only, or covered at a lower level
+   (step 24 in the integration tests, step 10 in unit tests).
+diff --git a/test/e2e/api.test.ts b/test/e2e/api.test.ts
+new file mode 100644
+index 0000000..fedf172
+--- /dev/null
++++ b/test/e2e/api.test.ts
+@@ -0,0 +1,59 @@
++import { randomUUID } from 'node:crypto';
++import { beforeAll, describe, expect, it } from 'vitest';
++
++const BASE_URL = process.env['E2E_BASE_URL'] ?? 'http://localhost:8787';
++const ADMIN_TOKEN = process.env['ADMIN_TOKEN'] ?? '';
++const word = () => `e2e${randomUUID().replaceAll('-', '').slice(0, 12)}`;
++
++/** The JSON API of the running Worker, as an outside client sees it. */
++class ApiClient {
++  constructor(private readonly baseUrl: string) {}
++
++  async submit(body: unknown): Promise<{ status: number; json: Record<string, unknown> }> {
++    const response = await fetch(new URL('/api/resource', this.baseUrl), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
++    return { status: response.status, json: (await response.json()) as Record<string, unknown> };
++  }
++
++  async read(id: string, token: string): Promise<{ status: number; json: Record<string, unknown> }> {
++    const response = await fetch(new URL(`/api/resource/${id}`, this.baseUrl), { headers: { Authorization: `Bearer ${token}` } });
++    return { status: response.status, json: (await response.json()) as Record<string, unknown> };
++  }
++}
++
++const api = new ApiClient(BASE_URL);
++
++beforeAll(() => {
++  if (!ADMIN_TOKEN) throw new Error('ADMIN_TOKEN must be set (scripts/e2e.ts sets it)');
++});
++
++describe('POST /api/resource title trimming', () => {
++  it('stores and returns the trimmed title, keeping inner white space', async () => {
++    const title = `Clinic  ${word()}`;
++    const created = await api.submit({ title: ` \t${title}\n `, kind: 'medical' });
++    expect(created.status).toBe(201);
++    expect(created.json['title']).toBe(title);
++    const read = await api.read(created.json['id'] as string, ADMIN_TOKEN);
++    expect(read.status).toBe(200);
++    expect(read.json['title']).toBe(title);
++  });
++
++  it.each([
++    ['three characters', ' abc ', 'abc'],
++    ['exactly 200 characters', `  ${'y'.repeat(200)}  `, 'y'.repeat(200)],
++  ])('accepts a title of %s once trimmed', async (_label, title, stored) => {
++    const created = await api.submit({ title, kind: 'community' });
++    expect(created.status).toBe(201);
++    expect(created.json['title']).toBe(stored);
++  });
++
++  it.each([
++    ['too short after trimming', '  ab  '],
++    ['only white space', ' \t\n '],
++    ['too long after trimming', ` ${'z'.repeat(201)} `],
++  ])('refuses a title %s with 400 validation', async (_label, title) => {
++    const refused = await api.submit({ title, kind: 'medical' });
++    expect(refused.status).toBe(400);
++    expect(refused.json['error']).toBe('validation');
++    expect((refused.json['details'] as unknown[]).length).toBeGreaterThan(0);
++  });
++});
+diff --git a/test/integration/application-d1.test.ts b/test/integration/application-d1.test.ts
+index b8e9485..15dc26b 100644
+--- a/test/integration/application-d1.test.ts
++++ b/test/integration/application-d1.test.ts
+@@ -37,6 +37,16 @@ describe('Application on local D1 (workerd)', () => {
+     expect(JSON.parse(String(row?.['body']))).toEqual({ title: `Shelter ${word}`, kind: 'housing', description: 'Emergency BEDS' });
+   });
+ 
++  it('stores an API title trimmed in D1, with matching search text', async () => {
++    const word = unique();
++    const created = await application().hub.handle(apiRequest('POST', '/api/resource', { json: { title: `  Clinic ${word}\n`, kind: 'medical' } }));
++    expect(created.status).toBe(201);
++    const { id } = (await created.json()) as { id: string };
++    const row = await env.DB.prepare('SELECT body, search_text FROM resource WHERE id = ?').bind(id).first<Record<string, unknown>>();
++    expect(JSON.parse(String(row?.['body']))).toEqual({ title: `Clinic ${word}`, kind: 'medical' });
++    expect(row?.['search_text']).toBe(`clinic ${word}`);
++  });
++
+   it('serves pages and API from the same data: a page decision is visible through the API', async () => {
+     const word = unique();
+     const { directory } = application();
+diff --git a/test/unit/application.test.ts b/test/unit/application.test.ts
+index a0cb6f8..ba48bba 100644
+--- a/test/unit/application.test.ts
++++ b/test/unit/application.test.ts
+@@ -9,6 +9,7 @@ describe('Application wiring', () => {
+   it('loads the Resource descriptor from YAML through the Vite plugin', () => {
+     expect(DESCRIPTORS).toHaveLength(1);
+     expect(DESCRIPTORS[0]).toMatchObject({ name: 'resource', apiName: 'api', schemaName: 'Resource', lifecycle: { initial: 'pending' }, query: { filters: ['kind'] } });
++    expect(DESCRIPTORS[0]?.normalize).toEqual([{ field: 'title', apply: ['trim'] }]);
+   });
+ 
+   it('routes /health and /api to the hub and everything else to pages', () => {
+@@ -31,6 +32,24 @@ describe('Application wiring', () => {
+     expect((await build().hub.handle(apiRequest('DELETE', `/api/resource/${id}`, { token: UNIT_ADMIN_TOKEN }))).status).toBe(405);
+   });
+ 
++  it('trims API titles before validating and storing them', async () => {
++    const { build } = memoryApplication();
++    const created = await build().hub.handle(apiRequest('POST', '/api/resource', { json: { title: '  Youth   clinic \t', kind: 'medical', location: ' Albany ' } }));
++    expect(created.status).toBe(201);
++    const record = (await created.json()) as { id: string; title: string; location: string };
++    expect(record).toMatchObject({ title: 'Youth   clinic', location: ' Albany ' });
++    const read = (await (await build().hub.handle(apiRequest('GET', `/api/resource/${record.id}`, { token: UNIT_ADMIN_TOKEN }))).json()) as { title: string };
++    expect(read.title).toBe('Youth   clinic');
++
++    for (const title of ['  ab  ', ' \n\t ', ` ${'x'.repeat(201)} `]) {
++      const refused = await build().hub.handle(apiRequest('POST', '/api/resource', { json: { title, kind: 'medical' } }));
++      expect(refused.status, JSON.stringify(title)).toBe(400);
++      const body = (await refused.json()) as { error: string; details: unknown[] };
++      expect(body.error).toBe('validation');
++      expect(body.details.length).toBeGreaterThan(0);
++    }
++  });
++
+   it('fails closed without ADMIN_TOKEN', async () => {
+     const { build } = memoryApplication({ adminToken: undefined });
+     expect((await build().hub.handle(apiRequest('GET', '/api/resource?status=pending', { token: '' }))).status).toBe(401);
+diff --git a/vendor/hub-framework/edge/README.md b/vendor/hub-framework/edge/README.md
+index 17e287c..c2e4889 100644
+--- a/vendor/hub-framework/edge/README.md
++++ b/vendor/hub-framework/edge/README.md
+@@ -17,12 +17,13 @@ Not published to a registry. Consume it from a checkout (`file:` dependency) and
+ 
+ | Go hub | Edge | File |
+ |---|---|---|
+-| Aggregate YAML (`specType: Aggregate`) | `parseAggregateDescriptor`, same shape plus optional `lifecycle` and `query` blocks | `src/descriptor/aggregate-descriptor.ts` |
++| Aggregate YAML (`specType: Aggregate`) | `parseAggregateDescriptor`, same shape plus optional `lifecycle`, `query` and `normalize` blocks | `src/descriptor/aggregate-descriptor.ts` |
+ | `Schemas` registry | `SchemaRegistry` + `SchemaValidator` port, `CfWorkerSchemaValidator` adapter | `src/validation/` |
+ | `Task` / `WorkflowStep` / `WorkflowTasks` | `WorkflowStep` port, `StepRegistry`, `Workflow` (precedence order, `onError`, `executionType: async` via `waitUntil`) | `src/workflow/` |
+ | Target registration | `AggregateRepository` port, `RepositoryRegistry`, D1 and memory adapters | `src/persistence/` |
+ | `Hub.HandleRequest`, `/<apiName>/<serviceName>` | `Hub`, `PathRouter`, `AggregateEndpoint`, `OperationTable` | `src/http/` |
+ | (not in Go hub) | `Lifecycle` state machine, `AccessPolicy`, `AggregateService` | `src/domain/`, `src/service/` |
++| (not in Go hub) | `FieldNormalizer` port, `NormalizerRegistry` (built-in `trim`), `SubmissionNormalizer` | `src/normalization/` |
+ 
+ Errors are typed (`src/core/errors.ts`) and turned into status codes in one place (`src/http/error-responder.ts`). Admin auth is a bearer token compared in constant time (`src/auth/`). Clock, ids, logger and background scheduler are injected; there is no global state.
+ 
+@@ -43,11 +44,15 @@ spec:
+   query:                     # optional
+     search: [title, description]   # ?q= words, all must appear (substring, any case)
+     filters: [kind]                # ?kind= exact match
++  normalize:                 # optional; applied to submissions before validation and storage
++    - { field: title, apply: [trim] }   # normalizers run in order; names come from the NormalizerRegistry
+   handlers:
+     - methods: [GET, POST]
+       target: { name: persistResource, type: D1, config: { binding: DB, table: resource } }
+ ```
+ 
++Normalization runs before schema validation, so rules such as `minLength` and `maxLength` judge the value that is stored. The built-in `trim` removes leading and trailing white space and keeps white space inside the value. Apps add their own normalizers with `createBuiltinNormalizerRegistry().register(normalizer)` and pass the registry to `Hub.create({ normalizers })`. A normalized field that is not a schema property, a field listed twice, or an unknown normalizer name is a `ConfigurationError` when the hub is assembled.
++
+ ## Develop
+ 
+ ```sh
+diff --git a/vendor/hub-framework/edge/src/descriptor/aggregate-descriptor.ts b/vendor/hub-framework/edge/src/descriptor/aggregate-descriptor.ts
+index eb9410d..60352f5 100644
+--- a/vendor/hub-framework/edge/src/descriptor/aggregate-descriptor.ts
++++ b/vendor/hub-framework/edge/src/descriptor/aggregate-descriptor.ts
+@@ -1,6 +1,7 @@
+ import { ConfigurationError } from '../core/errors.js';
+ import { parseHttpMethod, type HttpMethod } from '../core/http-method.js';
+ import type { LifecycleSpec } from '../domain/lifecycle.js';
++import type { NormalizationSpec } from '../normalization/submission-normalizer.js';
+ import { SpecReader } from './spec-reader.js';
+ 
+ /** What a step does when it throws, mirroring the Go hub's `onError` values. */
+@@ -48,8 +49,8 @@ export interface QuerySpec {
+ 
+ /**
+  * A parsed `specType: Aggregate` document. The shape follows the Go hub's
+- * aggregate YAML (see example/recipe-app/aggregates) and adds two optional
+- * blocks the edge hub needs: `lifecycle` and `query`.
++ * aggregate YAML (see example/recipe-app/aggregates) and adds three optional
++ * blocks the edge hub needs: `lifecycle`, `query` and `normalize`.
+  */
+ export interface AggregateDescriptor {
+   readonly apiVersion: string;
+@@ -60,6 +61,8 @@ export interface AggregateDescriptor {
+   readonly schemaVersion: string;
+   readonly lifecycle: LifecycleSpec;
+   readonly query: QuerySpec;
++  /** How submitted fields are cleaned before validation; empty when the descriptor has no `normalize` block. */
++  readonly normalize: readonly NormalizationSpec[];
+   readonly handlers: readonly HandlerSpec[];
+ }
+ 
+@@ -110,6 +113,7 @@ export function parseAggregateDescriptor(document: unknown): AggregateDescriptor
+     schemaVersion: spec.field('schemaVersion').requiredString(),
+     lifecycle: readLifecycle(spec.field('lifecycle')),
+     query: readQuery(spec.field('query')),
++    normalize: spec.field('normalize').items().map(readNormalization),
+     handlers: spec
+       .field('handlers')
+       .items()
+@@ -138,19 +142,35 @@ function readLifecycle(reader: SpecReader): LifecycleSpec {
+   };
+ }
+ 
++/** A plain field name, or `undefined` (with a reported problem) when it is missing or not plain. */
++function readFieldName(reader: SpecReader): string | undefined {
++  const name = reader.string();
++  if (name !== undefined && !FIELD_NAME.test(name)) {
++    reader.report(`"${name}" is not a plain field name`);
++    return undefined;
++  }
++  return name;
++}
++
+ function readQuery(reader: SpecReader): QuerySpec {
+   const fieldList = (child: SpecReader): string[] =>
+     child.items().flatMap((item) => {
+-      const name = item.string();
+-      if (name !== undefined && !FIELD_NAME.test(name)) {
+-        item.report(`"${name}" is not a plain field name`);
+-        return [];
+-      }
++      const name = readFieldName(item);
+       return name === undefined ? [] : [name];
+     });
+   return { search: fieldList(reader.field('search')), filters: fieldList(reader.field('filters')) };
+ }
+ 
++function readNormalization(reader: SpecReader): NormalizationSpec {
++  const field = reader.field('field');
++  if (!field.isPresent) field.report('is required');
++  const apply = reader.field('apply');
++  const names = apply.stringList();
++  if (!apply.isPresent) apply.report('is required');
++  else if (Array.isArray(apply.raw) && apply.raw.length === 0) apply.report('must list at least one normalizer');
++  return { field: readFieldName(field) ?? '', apply: names };
++}
++
+ function readHandler(reader: SpecReader): HandlerSpec {
+   const methods = reader
+     .field('methods')
+diff --git a/vendor/hub-framework/edge/src/domain/aggregate-definition.ts b/vendor/hub-framework/edge/src/domain/aggregate-definition.ts
+index 7609612..7df673f 100644
+--- a/vendor/hub-framework/edge/src/domain/aggregate-definition.ts
++++ b/vendor/hub-framework/edge/src/domain/aggregate-definition.ts
+@@ -1,6 +1,9 @@
+ import { ConfigurationError } from '../core/errors.js';
+ import type { HttpMethod } from '../core/http-method.js';
+ import type { AggregateDescriptor, HandlerSpec } from '../descriptor/aggregate-descriptor.js';
++import { createBuiltinNormalizerRegistry } from '../normalization/builtin/index.js';
++import type { NormalizerRegistry } from '../normalization/normalizer-registry.js';
++import { SubmissionNormalizer } from '../normalization/submission-normalizer.js';
+ import type { SchemaRegistry } from '../validation/schema-registry.js';
+ import type { SchemaValidator } from '../validation/schema-validator.js';
+ import { Lifecycle } from './lifecycle.js';
+@@ -9,7 +12,7 @@ import { SearchProjection } from './search-projection.js';
+ /**
+  * Everything the hub knows about one aggregate, assembled from its
+  * descriptor and its schema: names, lifecycle, query capabilities,
+- * handlers per HTTP method and the validator for submissions.
++ * handlers per HTTP method, and the normalizer and validator for submissions.
+  */
+ export class AggregateDefinition {
+   readonly lifecycle: Lifecycle;
+@@ -19,6 +22,7 @@ export class AggregateDefinition {
+ 
+   private constructor(
+     readonly descriptor: AggregateDescriptor,
++    readonly normalizer: SubmissionNormalizer,
+     readonly validator: SchemaValidator,
+   ) {
+     this.lifecycle = Lifecycle.fromSpec(descriptor.lifecycle);
+@@ -31,18 +35,25 @@ export class AggregateDefinition {
+ 
+   /**
+    * Builds the definition and checks it against its schema: the schema must
+-   * be registered, and every search or filter field must be a schema property.
++   * be registered, every search, filter or normalized field must be a schema
++   * property, and every normalizer must be in `normalizers`.
+    */
+-  static create(descriptor: AggregateDescriptor, schemas: SchemaRegistry): AggregateDefinition {
++  static create(descriptor: AggregateDescriptor, schemas: SchemaRegistry, normalizers: NormalizerRegistry = createBuiltinNormalizerRegistry()): AggregateDefinition {
+     const schema = schemas.schema(descriptor.schemaName, descriptor.schemaVersion);
+     const properties = new Set(Object.keys((schema['properties'] as Record<string, unknown> | undefined) ?? {}));
+-    const problems = [...descriptor.query.search, ...descriptor.query.filters]
+-      .filter((field) => !properties.has(field))
+-      .map((field) => `query field "${field}" is not a property of schema ${descriptor.schemaName}@${descriptor.schemaVersion}`);
++    const notAProperty = (kind: string) => (field: string) => `${kind} field "${field}" is not a property of schema ${descriptor.schemaName}@${descriptor.schemaVersion}`;
++    const problems = [
++      ...[...descriptor.query.search, ...descriptor.query.filters].filter((field) => !properties.has(field)).map(notAProperty('query')),
++      ...descriptor.normalize.map((spec) => spec.field).filter((field) => !properties.has(field)).map(notAProperty('normalized')),
++    ];
+     const targets = new Set(descriptor.handlers.map((handler) => `${handler.target.type}:${handler.target.name}`));
+     if (targets.size > 1) problems.push(`all handlers of one aggregate must share one target; found ${[...targets].join(', ')}`);
+     if (problems.length > 0) throw new ConfigurationError(`invalid aggregate "${descriptor.name}"`, problems);
+-    return new AggregateDefinition(descriptor, schemas.validator(descriptor.schemaName, descriptor.schemaVersion));
++    return new AggregateDefinition(
++      descriptor,
++      SubmissionNormalizer.fromSpecs(descriptor.normalize, normalizers),
++      schemas.validator(descriptor.schemaName, descriptor.schemaVersion),
++    );
+   }
+ 
+   get name(): string {
+diff --git a/vendor/hub-framework/edge/src/http/hub.ts b/vendor/hub-framework/edge/src/http/hub.ts
+index b3f65ba..21337ed 100644
+--- a/vendor/hub-framework/edge/src/http/hub.ts
++++ b/vendor/hub-framework/edge/src/http/hub.ts
+@@ -5,6 +5,8 @@ import { ExecutionContextScheduler, RandomUuidGenerator, SystemClock, type Backg
+ import type { AggregateDescriptor } from '../descriptor/aggregate-descriptor.js';
+ import { AggregateDefinition } from '../domain/aggregate-definition.js';
+ import { ConsoleJsonLogger, type Logger } from '../logging/logger.js';
++import { createBuiltinNormalizerRegistry } from '../normalization/builtin/index.js';
++import type { NormalizerRegistry } from '../normalization/normalizer-registry.js';
+ import type { RepositoryRegistry } from '../persistence/repository-registry.js';
+ import { AggregateService } from '../service/aggregate-service.js';
+ import { QueryParser } from '../service/query-parser.js';
+@@ -26,6 +28,8 @@ export interface HubOptions {
+   readonly repositories: RepositoryRegistry;
+   readonly authenticator: Authenticator;
+   readonly steps?: StepRegistry;
++  /** Field normalizers descriptors may name in `normalize`. Default: the built-in ones (`trim`). */
++  readonly normalizers?: NormalizerRegistry;
+   readonly logger?: Logger;
+   readonly clock?: Clock;
+   readonly ids?: IdGenerator;
+@@ -61,13 +65,14 @@ export class Hub {
+ 
+   /**
+    * Assembles definitions, services, workflows and endpoints.
+-   * @throws ConfigurationError when a descriptor, schema, step type or target is wrong.
++   * @throws ConfigurationError when a descriptor, schema, normalizer, step type or target is wrong.
+    */
+   static create(options: HubOptions): Hub {
+     const logger = options.logger ?? new ConsoleJsonLogger();
+     const clock = options.clock ?? new SystemClock();
+     const ids = options.ids ?? new RandomUuidGenerator();
+     const steps = options.steps ?? createBuiltinStepRegistry();
++    const normalizers = options.normalizers ?? createBuiltinNormalizerRegistry();
+     const dependencies = { logger, scheduler: options.scheduler ?? new ExecutionContextScheduler(undefined) };
+     const errors = new ErrorResponder(logger);
+     const bodies = new JsonBodyReader(options.maxBodyBytes);
+@@ -76,7 +81,7 @@ export class Hub {
+     for (const descriptor of options.descriptors) {
+       const key = Hub.#key(descriptor.apiName, descriptor.name);
+       if (registered.has(key)) throw new ConfigurationError(`aggregate ${key} is registered twice`);
+-      const definition = AggregateDefinition.create(descriptor, options.schemas);
++      const definition = AggregateDefinition.create(descriptor, options.schemas, normalizers);
+       const service = new AggregateService(definition, options.repositories.create(definition.target), clock, ids);
+       const candidates: Operation[] = [
+         new SubmitOperation(service, bodies),
+diff --git a/vendor/hub-framework/edge/src/index.ts b/vendor/hub-framework/edge/src/index.ts
+index 48c7b80..86c31d5 100644
+--- a/vendor/hub-framework/edge/src/index.ts
++++ b/vendor/hub-framework/edge/src/index.ts
+@@ -40,6 +40,11 @@ export { ListQuery, type Page } from './domain/list-query.js';
+ export { Principal } from './domain/principal.js';
+ export { SearchProjection } from './domain/search-projection.js';
+ 
++export { createBuiltinNormalizerRegistry, TrimWhitespace } from './normalization/builtin/index.js';
++export type { FieldNormalizer } from './normalization/field-normalizer.js';
++export { NormalizerRegistry } from './normalization/normalizer-registry.js';
++export { FieldNormalization, SubmissionNormalizer, type NormalizationSpec } from './normalization/submission-normalizer.js';
++
+ export { CfWorkerSchemaValidator, CfWorkerSchemaValidatorFactory } from './validation/cfworker-schema-validator.js';
+ export { SchemaRegistry } from './validation/schema-registry.js';
+ export type { SchemaValidator, SchemaValidatorFactory, ValidationResult } from './validation/schema-validator.js';
+diff --git a/vendor/hub-framework/edge/src/normalization/builtin/index.ts b/vendor/hub-framework/edge/src/normalization/builtin/index.ts
+new file mode 100644
+index 0000000..8f178e3
+--- /dev/null
++++ b/vendor/hub-framework/edge/src/normalization/builtin/index.ts
+@@ -0,0 +1,9 @@
++import { NormalizerRegistry } from '../normalizer-registry.js';
++import { TrimWhitespace } from './trim-whitespace.js';
++
++export { TrimWhitespace } from './trim-whitespace.js';
++
++/** A registry holding the built-in field normalizers: `trim`. */
++export function createBuiltinNormalizerRegistry(): NormalizerRegistry {
++  return new NormalizerRegistry().register(new TrimWhitespace());
++}
+diff --git a/vendor/hub-framework/edge/src/normalization/builtin/trim-whitespace.ts b/vendor/hub-framework/edge/src/normalization/builtin/trim-whitespace.ts
+new file mode 100644
+index 0000000..6c5a760
+--- /dev/null
++++ b/vendor/hub-framework/edge/src/normalization/builtin/trim-whitespace.ts
+@@ -0,0 +1,14 @@
++import type { FieldNormalizer } from '../field-normalizer.js';
++
++/**
++ * `trim`: removes leading and trailing white space (spaces, tabs, line
++ * breaks and other Unicode white space) from a string. White space inside
++ * the string is kept. Non-strings pass through unchanged.
++ */
++export class TrimWhitespace implements FieldNormalizer {
++  readonly name = 'trim';
++
++  normalize(value: unknown): unknown {
++    return typeof value === 'string' ? value.trim() : value;
++  }
++}
+diff --git a/vendor/hub-framework/edge/src/normalization/field-normalizer.ts b/vendor/hub-framework/edge/src/normalization/field-normalizer.ts
+new file mode 100644
+index 0000000..b5f0164
+--- /dev/null
++++ b/vendor/hub-framework/edge/src/normalization/field-normalizer.ts
+@@ -0,0 +1,11 @@
++/**
++ * Port: rewrites one submitted field value before the submission is
++ * validated and stored, such as trimming white space. Implementations are
++ * pure and leave values they do not understand unchanged, so the schema
++ * still reports a wrongly typed value.
++ */
++export interface FieldNormalizer {
++  /** The name descriptors use in a `normalize` entry's `apply` list. */
++  readonly name: string;
++  normalize(value: unknown): unknown;
++}
+diff --git a/vendor/hub-framework/edge/src/normalization/normalizer-registry.ts b/vendor/hub-framework/edge/src/normalization/normalizer-registry.ts
+new file mode 100644
+index 0000000..e8d27ac
+--- /dev/null
++++ b/vendor/hub-framework/edge/src/normalization/normalizer-registry.ts
+@@ -0,0 +1,38 @@
++import { ConfigurationError } from '../core/errors.js';
++import type { FieldNormalizer } from './field-normalizer.js';
++
++/**
++ * Maps a normalizer name from a descriptor's `normalize` block to the
++ * {@link FieldNormalizer} that applies it. Apps add their own with
++ * {@link register}; the hub never switches on normalizer names itself.
++ */
++export class NormalizerRegistry {
++  readonly #normalizers = new Map<string, FieldNormalizer>();
++
++  /** Adds a normalizer under its own name. Names are matched case-insensitively. */
++  register(normalizer: FieldNormalizer): this {
++    const key = normalizer.name.toLowerCase();
++    if (this.#normalizers.has(key)) throw new ConfigurationError(`normalizer ${normalizer.name} is registered twice`);
++    this.#normalizers.set(key, normalizer);
++    return this;
++  }
++
++  has(name: string): boolean {
++    return this.#normalizers.has(name.toLowerCase());
++  }
++
++  /**
++   * The normalizer with this name.
++   * @throws ConfigurationError when no normalizer has that name.
++   */
++  get(name: string): FieldNormalizer {
++    const normalizer = this.#normalizers.get(name.toLowerCase());
++    if (!normalizer) throw new ConfigurationError(`unknown normalizer "${name}"`, [`known normalizers: ${this.names().join(', ')}`]);
++    return normalizer;
++  }
++
++  /** Registered names. */
++  names(): string[] {
++    return [...this.#normalizers.keys()];
++  }
++}
+diff --git a/vendor/hub-framework/edge/src/normalization/submission-normalizer.ts b/vendor/hub-framework/edge/src/normalization/submission-normalizer.ts
+new file mode 100644
+index 0000000..23f97ca
+--- /dev/null
++++ b/vendor/hub-framework/edge/src/normalization/submission-normalizer.ts
+@@ -0,0 +1,74 @@
++import { ConfigurationError } from '../core/errors.js';
++import type { FieldNormalizer } from './field-normalizer.js';
++import type { NormalizerRegistry } from './normalizer-registry.js';
++
++/** One `normalize` entry as written in an aggregate descriptor. */
++export interface NormalizationSpec {
++  readonly field: string;
++  /** Normalizer names, applied in this order. */
++  readonly apply: readonly string[];
++}
++
++/** The normalizers one field goes through, in order. */
++export class FieldNormalization {
++  constructor(
++    readonly field: string,
++    readonly normalizers: readonly FieldNormalizer[],
++  ) {}
++
++  apply(value: unknown): unknown {
++    return this.normalizers.reduce((current, normalizer) => normalizer.normalize(current), value);
++  }
++}
++
++/**
++ * Cleans a submission before it is validated and stored, field by field, as
++ * the descriptor's `normalize` block says. Validation then sees exactly what
++ * will be stored, so a rule like `minLength` holds for the stored value.
++ * Fields without an entry, and fields the submission leaves out, are not
++ * touched; a body that is not a JSON object passes through for the schema
++ * to refuse.
++ */
++export class SubmissionNormalizer {
++  /** A normalizer that changes nothing. */
++  static readonly NONE = new SubmissionNormalizer([]);
++
++  readonly #rules: readonly FieldNormalization[];
++
++  constructor(rules: readonly FieldNormalization[]) {
++    this.#rules = rules;
++  }
++
++  /**
++   * Builds the normalizer a descriptor's `normalize` block describes.
++   * @throws ConfigurationError when a field is listed twice or a normalizer name is unknown.
++   */
++  static fromSpecs(specs: readonly NormalizationSpec[], registry: NormalizerRegistry): SubmissionNormalizer {
++    const problems: string[] = [];
++    const seen = new Set<string>();
++    for (const spec of specs) {
++      if (seen.has(spec.field)) problems.push(`field "${spec.field}" is normalized twice`);
++      seen.add(spec.field);
++      for (const name of spec.apply) if (!registry.has(name)) problems.push(`field "${spec.field}" names unknown normalizer "${name}"`);
++    }
++    if (problems.length > 0) throw new ConfigurationError('invalid normalization', [...problems, `known normalizers: ${registry.names().join(', ')}`]);
++    return new SubmissionNormalizer(specs.map((spec) => new FieldNormalization(spec.field, spec.apply.map((name) => registry.get(name)))));
++  }
++
++  /** Fields this normalizer rewrites, in declaration order. */
++  get fields(): readonly string[] {
++    return this.#rules.map((rule) => rule.field);
++  }
++
++  /** A normalized copy of the submission; the input is never changed. */
++  normalize(input: unknown): unknown {
++    if (this.#rules.length === 0 || !isJsonObject(input)) return input;
++    const body: Record<string, unknown> = { ...input };
++    for (const rule of this.#rules) if (Object.hasOwn(body, rule.field)) body[rule.field] = rule.apply(body[rule.field]);
++    return body;
++  }
++}
++
++function isJsonObject(value: unknown): value is Readonly<Record<string, unknown>> {
++  return typeof value === 'object' && value !== null && !Array.isArray(value);
++}
+diff --git a/vendor/hub-framework/edge/src/service/aggregate-service.ts b/vendor/hub-framework/edge/src/service/aggregate-service.ts
+index df81b1a..306af38 100644
+--- a/vendor/hub-framework/edge/src/service/aggregate-service.ts
++++ b/vendor/hub-framework/edge/src/service/aggregate-service.ts
+@@ -28,14 +28,16 @@ export class AggregateService {
+   }
+ 
+   /**
+-   * Validates a submission against the schema and stores it in the
+-   * lifecycle's initial state.
+-   * @throws ValidationError when the submission breaks the schema.
++   * Normalizes a submission (the descriptor's `normalize` block, such as
++   * trimming a title), validates the normalized body against the schema and
++   * stores that body in the lifecycle's initial state.
++   * @throws ValidationError when the normalized submission breaks the schema.
+    */
+   async submit(input: unknown): Promise<AggregateRecord> {
+-    const result = this.definition.validator.validate(input);
++    const normalized = this.definition.normalizer.normalize(input);
++    const result = this.definition.validator.validate(normalized);
+     if (!result.valid) throw new ValidationError(result.issues);
+-    const body = input as AggregateBody;
++    const body = normalized as AggregateBody;
+     const record = AggregateRecord.create({
+       id: this.ids.next(),
+       aggregate: this.definition.name,
+diff --git a/vendor/hub-framework/edge/test/support/fixtures.ts b/vendor/hub-framework/edge/test/support/fixtures.ts
+index d117fef..a48e483 100644
+--- a/vendor/hub-framework/edge/test/support/fixtures.ts
++++ b/vendor/hub-framework/edge/test/support/fixtures.ts
+@@ -40,6 +40,7 @@ export const RESOURCE_DESCRIPTOR_DOCUMENT = {
+       ],
+     },
+     query: { search: ['title', 'description'], filters: ['kind'] },
++    normalize: [{ field: 'title', apply: ['trim'] }],
+     handlers: [
+       {
+         methods: ['GET', 'POST'],
+diff --git a/vendor/hub-framework/edge/test/support/hub-contract.ts b/vendor/hub-framework/edge/test/support/hub-contract.ts
+index b3ab49b..3194395 100644
+--- a/vendor/hub-framework/edge/test/support/hub-contract.ts
++++ b/vendor/hub-framework/edge/test/support/hub-contract.ts
+@@ -37,6 +37,9 @@ export function describeHubContract(name: string, makeHub: () => Promise<Hub> |
+     it.each([
+       ['missing title', { kind: 'medical' }],
+       ['title too short', { title: 'ab', kind: 'medical' }],
++      ['title too short after trimming', { title: '  ab  ', kind: 'medical' }],
++      ['title of only white space', { title: ' \t\n  ', kind: 'medical' }],
++      ['title too long after trimming', { title: ` ${'x'.repeat(201)} `, kind: 'medical' }],
+       ['unknown kind', { title: 'Something', kind: 'spaceship' }],
+       ['http link', { title: 'Something', kind: 'event', link: 'http://example.org' }],
+       ['member-set status', { title: 'Something', kind: 'event', status: 'approved' }],
+@@ -51,6 +54,26 @@ export function describeHubContract(name: string, makeHub: () => Promise<Hub> |
+       expect((body['details'] as unknown[]).length).toBeGreaterThan(0);
+     });
+ 
++    it('trims the title before validating and storing it, keeping inner white space', async () => {
++      const hub = await makeHub();
++      const created = await hub.handle(request('POST', '/api/resource', { json: { title: ' \t Trans  health clinic \n', kind: 'medical', location: ' Albany ' } }));
++      expect(created.status).toBe(201);
++      const body = await json(created);
++      expect(body).toMatchObject({ title: 'Trans  health clinic', location: ' Albany ' });
++      const read = await json(await hub.handle(request('GET', `/api/resource/${body['id'] as string}`, { token: ADMIN_TOKEN })));
++      expect(read['title']).toBe('Trans  health clinic');
++    });
++
++    it.each([
++      ['three characters', ' abc ', 'abc'],
++      ['exactly 200 characters', `  ${'x'.repeat(200)}  `, 'x'.repeat(200)],
++    ])('accepts a title of %s once trimmed', async (_label, title, stored) => {
++      const hub = await makeHub();
++      const created = await hub.handle(request('POST', '/api/resource', { json: { title, kind: 'community' } }));
++      expect(created.status).toBe(201);
++      expect((await json(created))['title']).toBe(stored);
++    });
++
+     it('refuses a body that is not JSON', async () => {
+       const hub = await makeHub();
+       const response = await hub.handle(request('POST', '/api/resource', { body: 'not json' }));
+diff --git a/vendor/hub-framework/edge/test/unit/aggregate-service.test.ts b/vendor/hub-framework/edge/test/unit/aggregate-service.test.ts
+index b078632..7f549cc 100644
+--- a/vendor/hub-framework/edge/test/unit/aggregate-service.test.ts
++++ b/vendor/hub-framework/edge/test/unit/aggregate-service.test.ts
+@@ -42,6 +42,25 @@ describe('AggregateService', () => {
+     expect((error as ValidationError).issues.map((issue) => issue.path).sort()).toEqual(['/kind', '/status', '/title']);
+   });
+ 
++  it('trims the title before validating it and stores the trimmed title', async () => {
++    const repository = new MemoryAggregateRepository();
++    const service = makeService(repository);
++    const record = await service.submit({ title: ' \t abc \n', kind: 'medical', location: '  Albany  ' });
++    expect(record.body).toEqual({ title: 'abc', kind: 'medical', location: '  Albany  ' });
++    expect((await repository.findById(record.id))?.body['title']).toBe('abc');
++  });
++
++  it('applies the length rules to the trimmed title', async () => {
++    const service = makeService();
++    const exactlyMax = 'x'.repeat(200);
++    expect((await service.submit({ title: `  ${exactlyMax}  `, kind: 'medical' })).body['title']).toBe(exactlyMax);
++    for (const title of ['  ab  ', '      ', '\t\n', ` ${'x'.repeat(201)} `]) {
++      const error = await service.submit({ title, kind: 'medical' }).catch((caught: unknown) => caught);
++      expect(error, JSON.stringify(title)).toBeInstanceOf(ValidationError);
++      expect((error as ValidationError).issues.map((issue) => issue.path)).toEqual(['/title']);
++    }
++  });
++
+   it('hides non-public records from anonymous readers only', async () => {
+     const service = makeService();
+     const { id } = await service.submit({ title: 'Clinic', kind: 'medical' });
+diff --git a/vendor/hub-framework/edge/test/unit/descriptor.test.ts b/vendor/hub-framework/edge/test/unit/descriptor.test.ts
+index a5a3fa0..9f10fa1 100644
+--- a/vendor/hub-framework/edge/test/unit/descriptor.test.ts
++++ b/vendor/hub-framework/edge/test/unit/descriptor.test.ts
+@@ -17,6 +17,32 @@ describe('parseAggregateDescriptor', () => {
+     expect(handler?.outbound[0]?.onError).toBe('log');
+   });
+ 
++  it('reads the normalize block, and an empty one when absent', () => {
++    expect(RESOURCE_DESCRIPTOR.normalize).toEqual([{ field: 'title', apply: ['trim'] }]);
++    const document = structuredClone(RESOURCE_DESCRIPTOR_DOCUMENT) as unknown as { spec: Record<string, unknown> };
++    delete document.spec['normalize'];
++    expect(parseAggregateDescriptor(document).normalize).toEqual([]);
++  });
++
++  it('reports broken normalize entries with their paths', () => {
++    const document = structuredClone(RESOURCE_DESCRIPTOR_DOCUMENT) as unknown as { spec: Record<string, unknown> };
++    document.spec['normalize'] = [{ apply: ['trim'] }, { field: 'ti tle', apply: ['trim'] }, { field: 'title' }, { field: 'title', apply: [] }, { field: 'title', apply: 'trim' }];
++    let error: unknown;
++    try {
++      parseAggregateDescriptor(document);
++    } catch (caught) {
++      error = caught;
++    }
++    expect(error).toBeInstanceOf(ConfigurationError);
++    expect((error as ConfigurationError).problems).toEqual([
++      'spec.normalize[0].field: is required',
++      'spec.normalize[1].field: "ti tle" is not a plain field name',
++      'spec.normalize[2].apply: is required',
++      'spec.normalize[3].apply: must list at least one normalizer',
++      'spec.normalize[4].apply: must be a list',
++    ]);
++  });
++
+   it.each([
+     ['recipe.yaml', 'recipeApp'],
+     ['chef.yaml', 'recipeApp'],
+diff --git a/vendor/hub-framework/edge/test/unit/hub.test.ts b/vendor/hub-framework/edge/test/unit/hub.test.ts
+index c2ed2a3..671f61d 100644
+--- a/vendor/hub-framework/edge/test/unit/hub.test.ts
++++ b/vendor/hub-framework/edge/test/unit/hub.test.ts
+@@ -6,7 +6,9 @@ import {
+   MemoryAggregateRepository,
+   MemoryLogger,
+   RepositoryRegistry,
++  createBuiltinNormalizerRegistry,
+   parseAggregateDescriptor,
++  type FieldNormalizer,
+ } from '../../src/index.js';
+ import { describeHubContract } from '../support/hub-contract.js';
+ import { ADMIN_TOKEN, RESOURCE_DESCRIPTOR, RESOURCE_DESCRIPTOR_DOCUMENT, buildResourceHub, request, resourceSchemas } from '../support/fixtures.js';
+@@ -70,6 +72,20 @@ describe('Hub', () => {
+     expect((await hub.handle(request('POST', '/api/resource/x/approve', { token: ADMIN_TOKEN }))).status).toBe(404);
+   });
+ 
++  it('applies normalizers an app registers', async () => {
++    const shout: FieldNormalizer = { name: 'shout', normalize: (value) => (typeof value === 'string' ? value.toUpperCase() : value) };
++    const hub = Hub.create({
++      descriptors: [{ ...RESOURCE_DESCRIPTOR, normalize: [{ field: 'title', apply: ['trim', 'shout'] }] }],
++      schemas: resourceSchemas(),
++      repositories: new RepositoryRegistry().register('Test', () => new MemoryAggregateRepository()),
++      authenticator: new BearerTokenAuthenticator(ADMIN_TOKEN),
++      logger: new MemoryLogger(),
++      normalizers: createBuiltinNormalizerRegistry().register(shout),
++    });
++    const response = await hub.handle(request('POST', '/api/resource', { json: { title: '  quiet clinic ', kind: 'medical' } }));
++    expect(((await response.json()) as { title: string }).title).toBe('QUIET CLINIC');
++  });
++
+   it('refuses misconfiguration at assembly time', () => {
+     const base = {
+       schemas: resourceSchemas(),
+@@ -79,6 +95,10 @@ describe('Hub', () => {
+     expect(() => Hub.create({ ...base, descriptors: [RESOURCE_DESCRIPTOR, RESOURCE_DESCRIPTOR] })).toThrow(/registered twice/u);
+     const badQuery = { ...RESOURCE_DESCRIPTOR, query: { search: ['nickname'], filters: [] } };
+     expect(() => Hub.create({ ...base, descriptors: [badQuery] })).toThrow(/not a property/u);
++    const badNormalizedField = { ...RESOURCE_DESCRIPTOR, normalize: [{ field: 'nickname', apply: ['trim'] }] };
++    expect(() => Hub.create({ ...base, descriptors: [badNormalizedField] })).toThrow(/normalized field "nickname" is not a property/u);
++    const badNormalizer = { ...RESOURCE_DESCRIPTOR, normalize: [{ field: 'title', apply: ['squash'] }] };
++    expect(() => Hub.create({ ...base, descriptors: [badNormalizer] })).toThrow(/unknown normalizer "squash"/u);
+     const badTarget = { ...RESOURCE_DESCRIPTOR, handlers: RESOURCE_DESCRIPTOR.handlers.map((handler) => ({ ...handler, target: { ...handler.target, type: 'Nope' } })) };
+     expect(() => Hub.create({ ...base, descriptors: [badTarget] })).toThrow(/unknown type "Nope"/u);
+   });
+diff --git a/vendor/hub-framework/edge/test/unit/normalization.test.ts b/vendor/hub-framework/edge/test/unit/normalization.test.ts
+new file mode 100644
+index 0000000..656752b
+--- /dev/null
++++ b/vendor/hub-framework/edge/test/unit/normalization.test.ts
+@@ -0,0 +1,132 @@
++import { describe, expect, it } from 'vitest';
++import {
++  ConfigurationError,
++  FieldNormalization,
++  NormalizerRegistry,
++  SubmissionNormalizer,
++  TrimWhitespace,
++  createBuiltinNormalizerRegistry,
++  type FieldNormalizer,
++} from '../../src/index.js';
++
++/** Upper-cases strings; a stand-in for an app's own normalizer. */
++class UpperCase implements FieldNormalizer {
++  readonly name = 'upper';
++
++  normalize(value: unknown): unknown {
++    return typeof value === 'string' ? value.toUpperCase() : value;
++  }
++}
++
++describe('TrimWhitespace', () => {
++  const trim = new TrimWhitespace();
++
++  it.each([
++    ['spaces', '   ab  ', 'ab'],
++    ['tabs and line breaks', '\t\r\n Clinic \n\t', 'Clinic'],
++    ['no-break and other Unicode spaces', '  Clinic　', 'Clinic'],
++    ['only white space', ' \t\n ', ''],
++    ['nothing to trim', 'Clinic', 'Clinic'],
++  ])('removes leading and trailing %s', (_label, input, expected) => {
++    expect(trim.normalize(input)).toBe(expected);
++  });
++
++  it('keeps white space inside the value', () => {
++    expect(trim.normalize('  Youth   drop-in\tcentre ')).toBe('Youth   drop-in\tcentre');
++  });
++
++  it.each([[42], [null], [undefined], [['  a  ']], [{ title: '  a  ' }]])('leaves the non-string %j unchanged for the schema to judge', (value) => {
++    expect(trim.normalize(value)).toBe(value);
++  });
++});
++
++describe('NormalizerRegistry', () => {
++  it('holds the built-in trim normalizer', () => {
++    const registry = createBuiltinNormalizerRegistry();
++    expect(registry.names()).toEqual(['trim']);
++    expect(registry.get('trim')).toBeInstanceOf(TrimWhitespace);
++  });
++
++  it('matches names case-insensitively and takes app normalizers', () => {
++    const registry = createBuiltinNormalizerRegistry().register(new UpperCase());
++    expect(registry.has('TRIM')).toBe(true);
++    expect(registry.get('Upper')).toBeInstanceOf(UpperCase);
++  });
++
++  it('refuses a name registered twice and names the known ones for an unknown name', () => {
++    const registry = new NormalizerRegistry().register(new TrimWhitespace());
++    expect(() => registry.register(new TrimWhitespace())).toThrow(/registered twice/u);
++    expect(() => registry.get('squash')).toThrow(ConfigurationError);
++    expect(() => registry.get('squash')).toThrow(/known normalizers: trim/u);
++  });
++});
++
++describe('FieldNormalization', () => {
++  it('applies its normalizers in order', () => {
++    const rule = new FieldNormalization('title', [new TrimWhitespace(), new UpperCase()]);
++    expect(rule.apply('  clinic ')).toBe('CLINIC');
++  });
++});
++
++describe('SubmissionNormalizer', () => {
++  const registry = createBuiltinNormalizerRegistry().register(new UpperCase());
++  const titleTrimmer = SubmissionNormalizer.fromSpecs([{ field: 'title', apply: ['trim'] }], registry);
++
++  it('rewrites only the fields it lists', () => {
++    expect(titleTrimmer.normalize({ title: '  Clinic  ', kind: 'medical', location: '  Albany  ' })).toEqual({
++      title: 'Clinic',
++      kind: 'medical',
++      location: '  Albany  ',
++    });
++    expect(titleTrimmer.fields).toEqual(['title']);
++  });
++
++  it('returns a copy and never changes the submission', () => {
++    const input = Object.freeze({ title: '  Clinic  ', kind: 'medical' });
++    const output = titleTrimmer.normalize(input);
++    expect(output).not.toBe(input);
++    expect(input.title).toBe('  Clinic  ');
++  });
++
++  it('does not add a field the submission leaves out', () => {
++    expect(titleTrimmer.normalize({ kind: 'medical' })).toEqual({ kind: 'medical' });
++  });
++
++  it.each([['a string', '  Clinic  '], ['an array', ['  Clinic  ']], ['null', null], ['a number', 7]])('passes %s through for the schema to refuse', (_label, input) => {
++    expect(titleTrimmer.normalize(input)).toBe(input);
++  });
++
++  it('chains the normalizers a field lists, in order', () => {
++    const chained = SubmissionNormalizer.fromSpecs([{ field: 'title', apply: ['trim', 'upper'] }], registry);
++    expect(chained.normalize({ title: '  clinic ' })).toEqual({ title: 'CLINIC' });
++  });
++
++  it('changes nothing when no field is listed', () => {
++    const input = { title: '  Clinic  ' };
++    expect(SubmissionNormalizer.NONE.normalize(input)).toBe(input);
++    expect(SubmissionNormalizer.fromSpecs([], registry).normalize(input)).toBe(input);
++  });
++
++  it('reports every configuration problem at once', () => {
++    let error: unknown;
++    try {
++      SubmissionNormalizer.fromSpecs(
++        [
++          { field: 'title', apply: ['trim'] },
++          { field: 'title', apply: ['squash'] },
++          { field: 'location', apply: ['shout'] },
++        ],
++        registry,
++      );
++    } catch (caught) {
++      error = caught;
++    }
++    expect(error).toBeInstanceOf(ConfigurationError);
++    expect((error as ConfigurationError).problems).toEqual([
++      'field "title" is normalized twice',
++      'field "title" names unknown normalizer "squash"',
++      'field "location" names unknown normalizer "shout"',
++      'known normalizers: trim, upper',
++    ]);
++  });
++});

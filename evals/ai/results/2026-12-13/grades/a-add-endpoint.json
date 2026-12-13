@@ -1,0 +1,146 @@
+{
+  "format": 1,
+  "stack": "a",
+  "task": "add-endpoint",
+  "resolved": true,
+  "parts": {
+    "build": true,
+    "failToPass": true,
+    "passToPass": true,
+    "ownTests": true
+  },
+  "workspace": "/home/user/round1/a-add-endpoint",
+  "gradedAt": "2026-12-13T02:14:34.752Z",
+  "timings": {
+    "buildMs": 622,
+    "startMs": 218,
+    "conformanceMs": 70,
+    "ownTestsMs": 2953,
+    "totalMs": 3910
+  },
+  "change": {
+    "filesChanged": 16,
+    "insertions": 438,
+    "deletions": 20,
+    "files": [
+      "adapter/repository/document/document.go",
+      "adapter/repository/document/sqlitestore/collection.go",
+      "adapter/repository/document/sqlitestore/store_test.go",
+      "apps/queerglobal/README.md",
+      "apps/queerglobal/internal/app/app_test.go",
+      "apps/queerglobal/internal/directory/directory.go",
+      "apps/queerglobal/internal/directory/directory_test.go",
+      "apps/queerglobal/internal/httpapi/target.go",
+      "apps/queerglobal/internal/httpapi/target_test.go",
+      "apps/queerglobal/internal/httpapi/view.go",
+      "apps/queerglobal/internal/resource/repository.go",
+      "apps/queerglobal/internal/resource/statistics.go",
+      "apps/queerglobal/internal/resource/statistics_test.go",
+      "apps/queerglobal/internal/store/repository.go",
+      "apps/queerglobal/internal/store/repository_test.go",
+      "docs/manual-test-steps.md"
+    ]
+  },
+  "solver": {
+    "agent": "claude-opus-5-5-subagent",
+    "tokens": 235846,
+    "toolCalls": 27,
+    "wallTimeSeconds": 221.2
+  },
+  "build": {
+    "succeeded": true,
+    "durationMs": 621,
+    "outcomes": [
+      {
+        "label": "go build",
+        "command": "go build -o /tmp/evals-grade-a-DHjg2i/queerglobal ./apps/queerglobal",
+        "exitCode": 0,
+        "succeeded": true,
+        "durationMs": 621,
+        "timedOut": false,
+        "outputTail": ""
+      }
+    ]
+  },
+  "failToPass": {
+    "label": "hidden",
+    "passed": 1,
+    "total": 1,
+    "allPassed": true,
+    "cases": [
+      {
+        "file": "01-stats.yaml",
+        "name": "stats count approved resources per kind, and pending ones for admins only",
+        "passed": true
+      }
+    ]
+  },
+  "passToPass": {
+    "label": "original",
+    "passed": 9,
+    "total": 9,
+    "allPassed": true,
+    "cases": [
+      {
+        "file": "01-health.yaml",
+        "name": "health check answers",
+        "passed": true
+      },
+      {
+        "file": "02-submit-pending.yaml",
+        "name": "a submitted resource starts as pending and is hidden from the public",
+        "passed": true
+      },
+      {
+        "file": "03-validation.yaml",
+        "name": "submissions that break the schema are refused",
+        "passed": true
+      },
+      {
+        "file": "04-approve-flow.yaml",
+        "name": "an approved resource becomes public",
+        "passed": true
+      },
+      {
+        "file": "05-reject-flow.yaml",
+        "name": "a rejected resource stays hidden",
+        "passed": true
+      },
+      {
+        "file": "06-admin-auth.yaml",
+        "name": "admin actions need a valid admin token",
+        "passed": true
+      },
+      {
+        "file": "07-not-found.yaml",
+        "name": "unknown ids are not found",
+        "passed": true
+      },
+      {
+        "file": "08-search-and-filter.yaml",
+        "name": "search and kind filter return only matching approved resources",
+        "passed": true
+      },
+      {
+        "file": "09-method-not-allowed.yaml",
+        "name": "records cannot be deleted",
+        "passed": true
+      }
+    ]
+  },
+  "ownTests": {
+    "succeeded": true,
+    "durationMs": 2953,
+    "outcomes": [
+      {
+        "label": "go test ./...",
+        "command": "go test ./...",
+        "exitCode": 0,
+        "succeeded": true,
+        "durationMs": 2953,
+        "timedOut": false,
+        "outputTail": "?   \tgithub.com/QueerGlobal/hub-framework/adapter/config/model\t[no test files]\nok  \tgithub.com/QueerGlobal/hub-framework/adapter/config/yaml\t0.022s\nok  \tgithub.com/QueerGlobal/hub-framework/adapter/handler/middleware\t(cached)\nok  \tgithub.com/QueerGlobal/hub-framework/adapter/handler/requesthandler\t0.214s\nok  \tgithub.com/QueerGlobal/hub-framework/adapter/repository/document\t(cached)\nok  \tgithub.com/QueerGlobal/hub-framework/adapter/repository/document/sqlitestore\t(cached)\n?   \tgithub.com/QueerGlobal/hub-framework/adapter/repository/snapshot\t[no test files]\n?   \tgithub.com/QueerGlobal/hub-framework/adapter/repository/snapshot/model\t[no test files]\n?   \tgithub.com/QueerGlobal/hub-framework/adapter/repository/target\t[no test files]\n?   \tgithub.com/QueerGlobal/hub-framework/adapter/repository/target/keyvalue\t[no test files]\nok  \tgithub.com/QueerGlobal/hub-framework/adapter/repository/target/keyvalue/badger\t(cached)\n?   \tgithub.com/QueerGlobal/hub-framework/adapter/repository/target/model\t[no test files]\n?   \tgithub.com/QueerGlobal/hub-framework/api\t[no test files]\n?   \tgithub.com/QueerGlobal/hub-framework/apps/queerglobal\t[no test files]\nok  \tgithub.com/QueerGlobal/hub-framework/apps/queerglobal/internal/app\t0.103s\nok  \tgithub.com/QueerGlobal/hub-framework/apps/queerglobal/internal/config\t(cached)\nok  \tgithub.com/QueerGlobal/hub-framework/apps/queerglobal/internal/directory\t(cached)\nok  \tgithub.com/QueerGlobal/hub-framework/apps/queerglobal/internal/httpapi\t(cached)\nok  \tgithub.com/QueerGlobal/hub-framework/apps/queerglobal/internal/resource\t(cached)\nok  \tgithub.com/QueerGlobal/hub-framework/apps/queerglobal/internal/store\t(cached)\n?   \tgithub.com/QueerGlobal/hub-framework/codegen\t[no test files]\nok  \tgithub.com/QueerGlobal/hub-framework/core/entity\t(cached)\n?   \tgithub.com/QueerGlobal/hub-framework/core/entity/error\t[no test files]\n?   \tgithub.com/QueerGlobal/hub-framework/core/errors\t[no test files]\nok  \tgithub.com/QueerGlobal/hub-framework/core/pathpattern\t(cached)\nok  \tgithub.com/QueerGlobal/hub-framework/core/security\t(cached)\nok  \tgithub.com/QueerGlobal/hub-framework/example/recipe-app\t0.125s\n?   \tgithub.com/QueerGlobal/hub-framework/example/recipe-app/golang/tasks\t[no test files]\n?   \tgithub.com/QueerGlobal/hub-framework/scripts/jsonchema-gen\t[no test files]\nok  \tgithub.com/QueerGlobal/hub-framework/service/logging\t(cached)\nok  \tgithub.com/QueerGlobal/hub-framework/service/remoteforward\t(cached)\n?   \tgithub.com/QueerGlobal/hub-framework/service/target\t[no test files]\n?   \tgithub.com/QueerGlobal/hub-framework/service/target/keyvalue\t[no test files]\nok  \tgithub.com/QueerGlobal/hub-framework/service/target/remotehttpservice\t(cached)\nok  \tgithub.com/QueerGlobal/hub-framework/service/target/route\t(cached)\nok  \tgithub.com/QueerGlobal/hub-framework/service/task/builtin\t0.010s\nok  \tgithub.com/QueerGlobal/hub-framework/service/task/remote\t(cached)\nok  \tgithub.com/QueerGlobal/hub-framework/test/integration\t2.010s\nok  \tgithub.com/QueerGlobal/hub-framework/util\t(cached)\n"
+      }
+    ]
+  }
+}

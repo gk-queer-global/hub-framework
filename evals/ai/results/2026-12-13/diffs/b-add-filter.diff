@@ -1,0 +1,1093 @@
+diff --git a/aggregates/resource.aggregate.yaml b/aggregates/resource.aggregate.yaml
+index 158a761..0334461 100644
+--- a/aggregates/resource.aggregate.yaml
++++ b/aggregates/resource.aggregate.yaml
+@@ -18,7 +18,9 @@ spec:
+       - { name: reject, from: [pending], to: rejected }
+   query:
+     search: [title, description]
+-    filters: [kind]
++    filters: [kind]                    # ?kind= exact match, indexed
++    matchFilters:
++      location: contains               # ?location= substring, any case
+   handlers:
+     - methods: [GET, POST]
+       inbound:
+diff --git a/app/routes/directory.tsx b/app/routes/directory.tsx
+index 1363982..fbc1fe3 100644
+--- a/app/routes/directory.tsx
++++ b/app/routes/directory.tsx
+@@ -9,7 +9,7 @@ export const meta: Route.MetaFunction = () => [
+   { name: 'description', content: 'Find community-reviewed queer and trans resources: medical, legal, housing, financial and more.' },
+ ];
+ 
+-/** Approved resources matching `q` and `kind`. */
++/** Approved resources matching `q`, `kind` and `location`. */
+ export async function loader({ request, context }: Route.LoaderArgs) {
+   const application = applicationOf(context);
+   const params = new URL(request.url).searchParams;
+@@ -19,16 +19,17 @@ export async function loader({ request, context }: Route.LoaderArgs) {
+       items: page.items.map((resource) => resource.toView()),
+       total: page.total,
+       q: params.get('q') ?? '',
++      location: params.get('location') ?? '',
+       kind: ResourceKind.parse(params.get('kind'))?.code ?? '',
+     };
+   });
+ }
+ 
+ export default function Directory({ loaderData }: Route.ComponentProps) {
+-  const { items, total, q, kind } = loaderData;
++  const { items, total, q, location, kind } = loaderData;
+   const navigation = useNavigation();
+   const searching = navigation.state === 'loading' && navigation.location.pathname === '/';
+-  const filtered = q !== '' || kind !== '';
++  const filtered = q !== '' || location !== '' || kind !== '';
+   return (
+     <>
+       <h1>Resource directory</h1>
+@@ -37,6 +38,10 @@ export default function Directory({ loaderData }: Route.ComponentProps) {
+           <label htmlFor="q">Search</label>
+           <input id="q" name="q" type="search" defaultValue={q} maxLength={200} />
+         </div>
++        <div className="field">
++          <label htmlFor="location">Location</label>
++          <input id="location" name="location" type="search" defaultValue={location} maxLength={200} />
++        </div>
+         <div className="field">
+           <label htmlFor="kind">Kind</label>
+           <select id="kind" name="kind" defaultValue={kind}>
+diff --git a/app/server/resource-directory.server.ts b/app/server/resource-directory.server.ts
+index 74d5638..a25cf91 100644
+--- a/app/server/resource-directory.server.ts
++++ b/app/server/resource-directory.server.ts
+@@ -23,7 +23,7 @@ export class ResourceDirectory {
+ 
+   /**
+    * Approved resources matching the page's search parameters (`q`, `kind`,
+-   * `limit`, `offset`). A `status` parameter is ignored: the public
++   * `location`, `limit`, `offset`). A `status` parameter is ignored: the public
+    * directory only ever lists approved resources.
+    * @throws ValidationError when a parameter is out of range.
+    */
+diff --git a/docs/manual-test-steps.md b/docs/manual-test-steps.md
+index 1d25ef3..9fcc702 100644
+--- a/docs/manual-test-steps.md
++++ b/docs/manual-test-steps.md
+@@ -22,8 +22,8 @@ first deploy, with JavaScript both on and off.
+ ## Directory (`/`)
+ 
+ 3. Load `/`.
+-   **Expected:** the heading "Resource directory", a search form with "Search"
+-   and "Kind", the line "7 resources listed." and seven cards. The newest
++   **Expected:** the heading "Resource directory", a search form with "Search",
++   "Location" and "Kind", the line "7 resources listed." and seven cards. The newest
+    approved resource ("Peer Support Circle") comes first. "Gender-Affirming
+    Clothing Swap", "Sliding-Scale Therapy Practice" and "Spam listing" are
+    not listed.
+@@ -35,6 +35,13 @@ first deploy, with JavaScript both on and off.
+    match your search." and only "Capital Region Trans Health Clinic" shows.
+ 6. Clear Search, choose Kind "Legal" and press Search.
+    **Expected:** only "Pride Legal Aid Desk"; the Kind box keeps "Legal".
++6a. Choose Kind "All kinds", type `ALBANY` in Location and press Search.
++   **Expected:** the address becomes `/?q=&location=ALBANY&kind=`, "Sunday
++   Pride Picnic" (Washington Park, Albany) then "Capital Region Trans Health
++   Clinic" (Albany, NY), and the Location box keeps `ALBANY`. The pending
++   "Gender-Affirming Clothing Swap" (Albany, NY) is not listed. The API
++   answers the same: `curl 'http://localhost:8787/api/resource?location=albany'`
++   lists those two with `"total":2`.
+ 7. Search for `zzzz`.
+    **Expected:** "0 resources match your search." and "No resources found.
+    Suggest one." with a link to `/submit`.
+diff --git a/test/e2e/pages.test.ts b/test/e2e/pages.test.ts
+index f33c55b..39d0573 100644
+--- a/test/e2e/pages.test.ts
++++ b/test/e2e/pages.test.ts
+@@ -199,6 +199,19 @@ describe('admin review', () => {
+     expect(housing.one('#q').getAttribute('value')).toBe(tag);
+   });
+ 
++  it('filters the public directory by location, ignoring case', async () => {
++    const tag = word();
++    await submitThroughForm({ title: `Clinic ${tag}`, kind: 'medical', location: `Albany ${tag}` });
++    await submitThroughForm({ title: `Shelter ${tag}`, kind: 'housing', location: `Troy ${tag}` });
++    const admin = await signedInAdmin();
++    const queue = await admin.get('/admin');
++    for (const title of [`Clinic ${tag}`, `Shelter ${tag}`]) await admin.post('/admin', { id: idInQueue(queue, title), intent: 'approve' });
++
++    const albany = await new HtmlClient(BASE_URL).get(`/?q=${tag}&location=ALBANY`);
++    expect(albany.all('ul.results h2').map((heading) => heading.textContent)).toEqual([`Clinic ${tag}`]);
++    expect(albany.one('#location').getAttribute('value')).toBe('ALBANY');
++  });
++
+   it('shares data with the JSON API: an API submission is decided in the page queue', async () => {
+     const title = `API ${word()}`;
+     const created = await fetch(`${BASE_URL}/api/resource`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title, kind: 'legal' }) });
+diff --git a/test/integration/application-d1.test.ts b/test/integration/application-d1.test.ts
+index b8e9485..1b44e85 100644
+--- a/test/integration/application-d1.test.ts
++++ b/test/integration/application-d1.test.ts
+@@ -52,6 +52,25 @@ describe('Application on local D1 (workerd)', () => {
+     expect(viaApi.status).toBe('rejected');
+   });
+ 
++  it('filters the API by location in D1, ignoring case, combined with kind', async () => {
++    const word = unique();
++    const submit = async (json: Record<string, unknown>) => {
++      const { id } = (await (await application().hub.handle(apiRequest('POST', '/api/resource', { json }))).json()) as { id: string };
++      await application().hub.handle(apiRequest('POST', `/api/resource/${id}/approve`, { token: env.ADMIN_TOKEN }));
++      return id;
++    };
++    const shelter = await submit({ title: `Shelter ${word}`, kind: 'housing', location: `Downtown ${word.toUpperCase()}, NY` });
++    const clinic = await submit({ title: `Clinic ${word}`, kind: 'medical', location: `${word} heights` });
++    await submit({ title: `Hotline ${word}`, kind: 'housing' });
++    await application().directory.submit({ title: `Pending ${word}`, kind: 'housing', location: word });
++
++    const list = async (query: string) => (await (await application().hub.handle(apiRequest('GET', `/api/resource?${query}`))).json()) as { items: { id: string }[]; total: number };
++    const all = await list(`location=${word}`);
++    expect(all.items.map((item) => item.id)).toEqual([clinic, shelter]);
++    expect(all.total).toBe(2);
++    expect(await list(`location=${word.toUpperCase()}&kind=housing`)).toMatchObject({ total: 1, items: [{ id: shelter }] });
++  });
++
+   it('keeps concurrent page decisions consistent (optimistic locking in D1)', async () => {
+     const resource = await application().directory.submit({ title: `Race ${unique()}`, kind: 'event' });
+     const outcomes = await Promise.allSettled(
+diff --git a/test/unit/application.test.ts b/test/unit/application.test.ts
+index a0cb6f8..afa69f5 100644
+--- a/test/unit/application.test.ts
++++ b/test/unit/application.test.ts
+@@ -31,6 +31,21 @@ describe('Application wiring', () => {
+     expect((await build().hub.handle(apiRequest('DELETE', `/api/resource/${id}`, { token: UNIT_ADMIN_TOKEN }))).status).toBe(405);
+   });
+ 
++  it('serves ?location= on the API: approved matches only, combined with kind', async () => {
++    const { build } = memoryApplication();
++    const submit = async (json: Record<string, unknown>) => {
++      const { id } = (await (await build().hub.handle(apiRequest('POST', '/api/resource', { json }))).json()) as { id: string };
++      await build().hub.handle(apiRequest('POST', `/api/resource/${id}/approve`, { token: UNIT_ADMIN_TOKEN }));
++      return id;
++    };
++    const shelter = await submit({ title: 'Shelter beds', kind: 'housing', location: 'Albany, NY' });
++    await submit({ title: 'Clinic', kind: 'medical', location: 'albany' });
++    await submit({ title: 'Troy beds', kind: 'housing', location: 'Troy, NY' });
++    const response = await build().hub.handle(apiRequest('GET', '/api/resource?location=albany&kind=housing'));
++    expect(response.status).toBe(200);
++    expect(await response.json()).toMatchObject({ total: 1, items: [{ id: shelter, kind: 'housing', location: 'Albany, NY' }] });
++  });
++
+   it('fails closed without ADMIN_TOKEN', async () => {
+     const { build } = memoryApplication({ adminToken: undefined });
+     expect((await build().hub.handle(apiRequest('GET', '/api/resource?status=pending', { token: '' }))).status).toBe(401);
+@@ -72,6 +87,26 @@ describe('ResourceDirectory (pages and API share one service)', () => {
+     expect((await directory.search(new URLSearchParams('kind=financial&q=youth'))).total).toBe(0);
+   });
+ 
++  it('filters by location, ignoring case, together with kind and q', async () => {
++    const context = memoryApplication();
++    const { directory } = context.build();
++    const approved = async (body: Record<string, unknown>) => {
++      const resource = await directory.submit(body);
++      await directory.decide(resource.id, Decision.APPROVE, Principal.admin());
++      return resource;
++    };
++    const clinic = await approved({ title: 'Albany clinic', kind: 'medical', location: 'Albany, NY' });
++    const shelter = await approved({ title: 'Shelter beds', kind: 'housing', location: 'Downtown ALBANY' });
++    await approved({ title: 'Albany hotline', kind: 'housing' });
++    await directory.submit({ title: 'Pending beds', kind: 'housing', location: 'Albany' });
++
++    const ids = async (query: string) => (await directory.search(new URLSearchParams(query))).items.map((resource) => resource.id);
++    expect(await ids('location=albany')).toEqual([shelter.id, clinic.id]);
++    expect(await ids('location=ALBANY&kind=housing')).toEqual([shelter.id]);
++    expect(await ids('location=albany&q=clinic')).toEqual([clinic.id]);
++    expect((await directory.search(new URLSearchParams('location='))).total).toBe(3);
++  });
++
+   it('rejects out-of-range paging', async () => {
+     const { directory } = await seed();
+     await expect(directory.search(new URLSearchParams('limit=1000'))).rejects.toBeInstanceOf(ValidationError);
+diff --git a/vendor/hub-framework/edge/README.md b/vendor/hub-framework/edge/README.md
+index 17e287c..94690a5 100644
+--- a/vendor/hub-framework/edge/README.md
++++ b/vendor/hub-framework/edge/README.md
+@@ -43,6 +43,8 @@ spec:
+   query:                     # optional
+     search: [title, description]   # ?q= words, all must appear (substring, any case)
+     filters: [kind]                # ?kind= exact match
++    matchFilters:                  # optional; field: match name from FilterMatchRegistry
++      location: contains           # ?location= substring, any case; missing fields never match
+   handlers:
+     - methods: [GET, POST]
+       target: { name: persistResource, type: D1, config: { binding: DB, table: resource } }
+diff --git a/vendor/hub-framework/edge/src/descriptor/aggregate-descriptor.ts b/vendor/hub-framework/edge/src/descriptor/aggregate-descriptor.ts
+index eb9410d..2cff315 100644
+--- a/vendor/hub-framework/edge/src/descriptor/aggregate-descriptor.ts
++++ b/vendor/hub-framework/edge/src/descriptor/aggregate-descriptor.ts
+@@ -43,7 +43,13 @@ export interface HandlerSpec {
+ /** Which body fields queries can search and filter on. */
+ export interface QuerySpec {
+   readonly search: readonly string[];
++  /** Fields filtered by exact match. */
+   readonly filters: readonly string[];
++  /**
++   * Fields filtered by another match, field name to match name (for example
++   * `{ location: contains }`). Present only when the descriptor declares it.
++   */
++  readonly matchFilters?: Readonly<Record<string, string>>;
+ }
+ 
+ /**
+@@ -139,16 +145,26 @@ function readLifecycle(reader: SpecReader): LifecycleSpec {
+ }
+ 
+ function readQuery(reader: SpecReader): QuerySpec {
++  const isPlainField = (name: string, at: SpecReader): boolean => {
++    if (FIELD_NAME.test(name)) return true;
++    at.report(`"${name}" is not a plain field name`);
++    return false;
++  };
+   const fieldList = (child: SpecReader): string[] =>
+     child.items().flatMap((item) => {
+       const name = item.string();
+-      if (name !== undefined && !FIELD_NAME.test(name)) {
+-        item.report(`"${name}" is not a plain field name`);
+-        return [];
+-      }
+-      return name === undefined ? [] : [name];
++      return name !== undefined && isPlainField(name, item) ? [name] : [];
+     });
+-  return { search: fieldList(reader.field('search')), filters: fieldList(reader.field('filters')) };
++  const query: QuerySpec = { search: fieldList(reader.field('search')), filters: fieldList(reader.field('filters')) };
++
++  const matchFilters = reader.field('matchFilters');
++  if (!matchFilters.isPresent) return query;
++  const matches: Record<string, string> = {};
++  for (const field of Object.keys(matchFilters.record())) {
++    const match = matchFilters.field(field).string();
++    if (match !== undefined && isPlainField(field, matchFilters)) matches[field] = match;
++  }
++  return { ...query, matchFilters: matches };
+ }
+ 
+ function readHandler(reader: SpecReader): HandlerSpec {
+diff --git a/vendor/hub-framework/edge/src/domain/aggregate-definition.ts b/vendor/hub-framework/edge/src/domain/aggregate-definition.ts
+index 7609612..08335a9 100644
+--- a/vendor/hub-framework/edge/src/domain/aggregate-definition.ts
++++ b/vendor/hub-framework/edge/src/domain/aggregate-definition.ts
+@@ -1,8 +1,9 @@
+ import { ConfigurationError } from '../core/errors.js';
+ import type { HttpMethod } from '../core/http-method.js';
+-import type { AggregateDescriptor, HandlerSpec } from '../descriptor/aggregate-descriptor.js';
++import type { AggregateDescriptor, HandlerSpec, QuerySpec } from '../descriptor/aggregate-descriptor.js';
+ import type { SchemaRegistry } from '../validation/schema-registry.js';
+ import type { SchemaValidator } from '../validation/schema-validator.js';
++import { FilterMatchRegistry, type FilterMatch } from './filter-match.js';
+ import { Lifecycle } from './lifecycle.js';
+ import { SearchProjection } from './search-projection.js';
+ 
+@@ -14,16 +15,16 @@ import { SearchProjection } from './search-projection.js';
+ export class AggregateDefinition {
+   readonly lifecycle: Lifecycle;
+   readonly search: SearchProjection;
+-  readonly filterFields: ReadonlySet<string>;
+   readonly handlers: ReadonlyMap<HttpMethod, HandlerSpec>;
+ 
+   private constructor(
+     readonly descriptor: AggregateDescriptor,
+     readonly validator: SchemaValidator,
++    /** Filterable body fields and how each one matches. */
++    readonly filters: ReadonlyMap<string, FilterMatch>,
+   ) {
+     this.lifecycle = Lifecycle.fromSpec(descriptor.lifecycle);
+     this.search = new SearchProjection(descriptor.query.search);
+-    this.filterFields = new Set(descriptor.query.filters);
+     const handlers = new Map<HttpMethod, HandlerSpec>();
+     for (const handler of descriptor.handlers) for (const method of handler.methods) handlers.set(method, handler);
+     this.handlers = handlers;
+@@ -31,18 +32,35 @@ export class AggregateDefinition {
+ 
+   /**
+    * Builds the definition and checks it against its schema: the schema must
+-   * be registered, and every search or filter field must be a schema property.
++   * be registered, every search or filter field must be a schema property,
++   * and every filter match must be registered in `matches`.
+    */
+-  static create(descriptor: AggregateDescriptor, schemas: SchemaRegistry): AggregateDefinition {
++  static create(descriptor: AggregateDescriptor, schemas: SchemaRegistry, matches: FilterMatchRegistry = FilterMatchRegistry.standard()): AggregateDefinition {
+     const schema = schemas.schema(descriptor.schemaName, descriptor.schemaVersion);
+     const properties = new Set(Object.keys((schema['properties'] as Record<string, unknown> | undefined) ?? {}));
+-    const problems = [...descriptor.query.search, ...descriptor.query.filters]
+-      .filter((field) => !properties.has(field))
+-      .map((field) => `query field "${field}" is not a property of schema ${descriptor.schemaName}@${descriptor.schemaVersion}`);
++    const problems: string[] = [];
++    const filters = AggregateDefinition.#filtersOf(descriptor.query, matches, problems);
++    problems.push(
++      ...[...descriptor.query.search, ...filters.keys()]
++        .filter((field) => !properties.has(field))
++        .map((field) => `query field "${field}" is not a property of schema ${descriptor.schemaName}@${descriptor.schemaVersion}`),
++    );
+     const targets = new Set(descriptor.handlers.map((handler) => `${handler.target.type}:${handler.target.name}`));
+     if (targets.size > 1) problems.push(`all handlers of one aggregate must share one target; found ${[...targets].join(', ')}`);
+     if (problems.length > 0) throw new ConfigurationError(`invalid aggregate "${descriptor.name}"`, problems);
+-    return new AggregateDefinition(descriptor, schemas.validator(descriptor.schemaName, descriptor.schemaVersion));
++    return new AggregateDefinition(descriptor, schemas.validator(descriptor.schemaName, descriptor.schemaVersion), filters);
++  }
++
++  /** Resolves `filters` (exact) and `matchFilters` (by name) into one map. */
++  static #filtersOf(query: QuerySpec, matches: FilterMatchRegistry, problems: string[]): Map<string, FilterMatch> {
++    const filters = new Map<string, FilterMatch>(query.filters.map((field) => [field, matches.exact]));
++    for (const [field, name] of Object.entries(query.matchFilters ?? {})) {
++      const match = matches.find(name);
++      if (filters.has(field)) problems.push(`query field "${field}" is declared as a filter more than once`);
++      else if (!match) problems.push(`query field "${field}" uses unknown filter match "${name}"; known: ${matches.names().join(', ')}`);
++      else filters.set(field, match);
++    }
++    return filters;
+   }
+ 
+   get name(): string {
+@@ -62,6 +80,11 @@ export class AggregateDefinition {
+     return (this.descriptor.handlers[0] as HandlerSpec).target;
+   }
+ 
++  /** Names of the filterable body fields. */
++  get filterFields(): ReadonlySet<string> {
++    return new Set(this.filters.keys());
++  }
++
+   /** HTTP methods some handler accepts. */
+   get methods(): ReadonlySet<HttpMethod> {
+     return new Set(this.handlers.keys());
+diff --git a/vendor/hub-framework/edge/src/domain/field-filter.ts b/vendor/hub-framework/edge/src/domain/field-filter.ts
+new file mode 100644
+index 0000000..6710dac
+--- /dev/null
++++ b/vendor/hub-framework/edge/src/domain/field-filter.ts
+@@ -0,0 +1,31 @@
++import type { AggregateBody } from './aggregate-record.js';
++import { ExactMatch, type FilterMatch } from './filter-match.js';
++
++/**
++ * One condition of a list query: a body field, how to compare it and the
++ * value the caller asked for. Immutable; the operand is normalized once.
++ */
++export class FieldFilter {
++  /** The requested value after {@link FilterMatch.normalize}; what repositories compare with. */
++  readonly operand: string;
++
++  constructor(
++    readonly field: string,
++    readonly match: FilterMatch,
++    /** The value exactly as requested. */
++    readonly value: string,
++  ) {
++    this.operand = match.normalize(value);
++    Object.freeze(this);
++  }
++
++  /** A filter requiring `field` to equal `value` exactly. */
++  static exact(field: string, value: string): FieldFilter {
++    return new FieldFilter(field, new ExactMatch(), value);
++  }
++
++  /** Whether a record body satisfies this filter. */
++  accepts(body: AggregateBody): boolean {
++    return this.match.test(body[this.field], this.operand);
++  }
++}
+diff --git a/vendor/hub-framework/edge/src/domain/filter-match.ts b/vendor/hub-framework/edge/src/domain/filter-match.ts
+new file mode 100644
+index 0000000..3f29687
+--- /dev/null
++++ b/vendor/hub-framework/edge/src/domain/filter-match.ts
+@@ -0,0 +1,89 @@
++import { ConfigurationError } from '../core/errors.js';
++
++/**
++ * How a filter compares the value a caller asked for with a body field.
++ * Each match normalizes the requested value once ({@link normalize}) and then
++ * tests stored values against that operand ({@link test}). Repositories that
++ * cannot run JavaScript over stored rows (D1) translate a match by its
++ * {@link name} instead; see `FilterSqlRegistry`.
++ */
++export interface FilterMatch {
++  /** The name descriptors use for this match, for example `contains`. */
++  readonly name: string;
++
++  /** The operand to compare against, derived from the requested value. */
++  normalize(value: string): string;
++
++  /** Whether a stored body value satisfies the (already normalized) operand. */
++  test(candidate: unknown, operand: string): boolean;
++}
++
++/** The stored value equals the requested value exactly. The default for `filters`. */
++export class ExactMatch implements FilterMatch {
++  static readonly NAME = 'exact';
++  readonly name = ExactMatch.NAME;
++
++  normalize(value: string): string {
++    return value;
++  }
++
++  test(candidate: unknown, operand: string): boolean {
++    return candidate === operand;
++  }
++}
++
++/**
++ * The stored value is text that contains the requested value, ignoring case.
++ * Missing and non-text values never match.
++ */
++export class ContainsMatch implements FilterMatch {
++  static readonly NAME = 'contains';
++  readonly name = ContainsMatch.NAME;
++
++  normalize(value: string): string {
++    return value.toLowerCase();
++  }
++
++  test(candidate: unknown, operand: string): boolean {
++    return typeof candidate === 'string' && candidate.toLowerCase().includes(operand);
++  }
++}
++
++/**
++ * Maps the match names a descriptor may use to their {@link FilterMatch}.
++ * Names are matched case-insensitively. Apps add their own matches with
++ * {@link register}; the hub never switches on match names itself.
++ */
++export class FilterMatchRegistry {
++  readonly #matches = new Map<string, FilterMatch>();
++
++  /** A registry holding the built-in `exact` and `contains` matches. */
++  static standard(): FilterMatchRegistry {
++    return new FilterMatchRegistry().register(new ExactMatch()).register(new ContainsMatch());
++  }
++
++  /** Adds a match under its own name. */
++  register(match: FilterMatch): this {
++    const key = match.name.toLowerCase();
++    if (this.#matches.has(key)) throw new ConfigurationError(`filter match ${match.name} is registered twice`);
++    this.#matches.set(key, match);
++    return this;
++  }
++
++  /** The match with this name, or `undefined`. */
++  find(name: string): FilterMatch | undefined {
++    return this.#matches.get(name.toLowerCase());
++  }
++
++  /** The built-in exact match, which `filters` entries use. */
++  get exact(): FilterMatch {
++    const match = this.find(ExactMatch.NAME);
++    if (!match) throw new ConfigurationError(`filter match ${ExactMatch.NAME} is not registered`);
++    return match;
++  }
++
++  /** Registered match names. */
++  names(): string[] {
++    return [...this.#matches.keys()];
++  }
++}
+diff --git a/vendor/hub-framework/edge/src/domain/list-query.ts b/vendor/hub-framework/edge/src/domain/list-query.ts
+index 652e1ee..b373768 100644
+--- a/vendor/hub-framework/edge/src/domain/list-query.ts
++++ b/vendor/hub-framework/edge/src/domain/list-query.ts
+@@ -1,4 +1,5 @@
+ import type { AggregateRecord } from './aggregate-record.js';
++import { FieldFilter } from './field-filter.js';
+ 
+ /** A page of records plus the number of records matching the query. */
+ export interface Page {
+@@ -7,8 +8,9 @@ export interface Page {
+ }
+ 
+ /**
+- * What to list: one status, exact-match filters on body fields, words that
+- * must all appear in the searchable text, and a window.
++ * What to list: one status, filters on body fields (each with its own
++ * {@link FilterMatch}), words that must all appear in the searchable text,
++ * and a window.
+  */
+ export class ListQuery {
+   /** Most results one request may ask for. */
+@@ -17,25 +19,39 @@ export class ListQuery {
+   static readonly DEFAULT_LIMIT = 50;
+ 
+   readonly status: string;
+-  readonly filters: ReadonlyMap<string, string>;
++  /** Every field condition a record must satisfy. */
++  readonly fieldFilters: readonly FieldFilter[];
+   readonly words: readonly string[];
+   readonly limit: number;
+   readonly offset: number;
+ 
++  /**
++   * @param init.filters shorthand for exact-match conditions, field to value.
++   * @param init.fieldFilters conditions with any match; both lists apply.
++   */
+   constructor(init: {
+     readonly status: string;
+     readonly filters?: ReadonlyMap<string, string>;
++    readonly fieldFilters?: readonly FieldFilter[];
+     readonly words?: readonly string[];
+     readonly limit?: number;
+     readonly offset?: number;
+   }) {
+     this.status = init.status;
+-    this.filters = new Map(init.filters ?? []);
++    this.fieldFilters = Object.freeze([
++      ...[...(init.filters ?? [])].map(([field, value]) => FieldFilter.exact(field, value)),
++      ...(init.fieldFilters ?? []),
++    ]);
+     this.words = Object.freeze([...(init.words ?? [])]);
+     this.limit = init.limit ?? ListQuery.DEFAULT_LIMIT;
+     this.offset = init.offset ?? 0;
+   }
+ 
++  /** The requested value per filtered field, whatever its match. */
++  get filters(): ReadonlyMap<string, string> {
++    return new Map(this.fieldFilters.map((filter) => [filter.field, filter.value]));
++  }
++
+   /** Splits free text into lower-case words, dropping duplicates and blanks. */
+   static wordsOf(text: string): string[] {
+     return [...new Set(text.toLowerCase().split(/\s+/u).filter((word) => word.length > 0))];
+diff --git a/vendor/hub-framework/edge/src/index.ts b/vendor/hub-framework/edge/src/index.ts
+index 48c7b80..0536491 100644
+--- a/vendor/hub-framework/edge/src/index.ts
++++ b/vendor/hub-framework/edge/src/index.ts
+@@ -36,6 +36,8 @@ export {
+ export { AggregateDefinition } from './domain/aggregate-definition.js';
+ export { AggregateRecord, type AggregateBody, type AggregateRecordJson, type AggregateRecordState } from './domain/aggregate-record.js';
+ export { Lifecycle, Transition, type LifecycleSpec } from './domain/lifecycle.js';
++export { FieldFilter } from './domain/field-filter.js';
++export { ContainsMatch, ExactMatch, FilterMatchRegistry, type FilterMatch } from './domain/filter-match.js';
+ export { ListQuery, type Page } from './domain/list-query.js';
+ export { Principal } from './domain/principal.js';
+ export { SearchProjection } from './domain/search-projection.js';
+diff --git a/vendor/hub-framework/edge/src/persistence/d1/d1-aggregate-repository.ts b/vendor/hub-framework/edge/src/persistence/d1/d1-aggregate-repository.ts
+index e3b3429..7450354 100644
+--- a/vendor/hub-framework/edge/src/persistence/d1/d1-aggregate-repository.ts
++++ b/vendor/hub-framework/edge/src/persistence/d1/d1-aggregate-repository.ts
+@@ -1,8 +1,9 @@
+ import { AggregateRecord } from '../../domain/aggregate-record.js';
+ import type { ListQuery, Page } from '../../domain/list-query.js';
+ import type { AggregateRepository } from '../aggregate-repository.js';
+-import { assertIdentifier, bodyFieldExpression } from './aggregate-table.js';
++import { assertIdentifier } from './aggregate-table.js';
+ import type { D1DatabaseLike } from './d1-database.js';
++import { FilterSqlRegistry } from './filter-sql.js';
+ 
+ interface RecordRow {
+   readonly id: string;
+@@ -24,6 +25,7 @@ const COLUMNS = 'id, status, body, schema_version, version, created_at, updated_
+  * Search uses `instr()` on the stored lower-case projection, which matches
+  * the contract's "contains every word" exactly (substring, any case).
+  * FTS5 would match whole tokens or prefixes instead, so it is not used.
++ * Filters become SQL through a {@link FilterSqlRegistry}.
+  */
+ export class D1AggregateRepository implements AggregateRepository {
+   readonly #table: string;
+@@ -32,6 +34,7 @@ export class D1AggregateRepository implements AggregateRepository {
+     private readonly db: D1DatabaseLike,
+     table: string,
+     private readonly aggregate: string = table,
++    private readonly filterSql: FilterSqlRegistry = FilterSqlRegistry.standard(),
+   ) {
+     this.#table = assertIdentifier('table', table);
+   }
+@@ -62,9 +65,10 @@ export class D1AggregateRepository implements AggregateRepository {
+   async list(query: ListQuery): Promise<Page> {
+     const conditions = ['status = ?'];
+     const values: unknown[] = [query.status];
+-    for (const [field, value] of query.filters) {
+-      conditions.push(`${bodyFieldExpression(field)} = ?`);
+-      values.push(value);
++    for (const filter of query.fieldFilters) {
++      const condition = this.filterSql.condition(filter);
++      conditions.push(condition.sql);
++      values.push(condition.value);
+     }
+     for (const word of query.words) {
+       conditions.push('instr(search_text, ?) > 0');
+diff --git a/vendor/hub-framework/edge/src/persistence/d1/filter-sql.ts b/vendor/hub-framework/edge/src/persistence/d1/filter-sql.ts
+new file mode 100644
+index 0000000..9ccfbb2
+--- /dev/null
++++ b/vendor/hub-framework/edge/src/persistence/d1/filter-sql.ts
+@@ -0,0 +1,55 @@
++import { ConfigurationError } from '../../core/errors.js';
++import type { FieldFilter } from '../../domain/field-filter.js';
++import { ContainsMatch, ExactMatch } from '../../domain/filter-match.js';
++import { bodyFieldExpression } from './aggregate-table.js';
++
++/**
++ * Builds the SQL condition for one filter match from the expression that
++ * reads the body field. The condition holds exactly one `?`, bound to the
++ * filter's operand.
++ */
++export type FilterSqlBuilder = (fieldExpression: string) => string;
++
++/** A filter as SQL text plus the value bound to its placeholder. */
++export interface FilterCondition {
++  readonly sql: string;
++  readonly value: string;
++}
++
++/**
++ * Translates {@link FieldFilter}s into SQLite conditions for
++ * {@link D1AggregateRepository}, keyed by match name (case-insensitive).
++ * Register a builder here for every custom match an aggregate uses.
++ */
++export class FilterSqlRegistry {
++  readonly #builders = new Map<string, FilterSqlBuilder>();
++
++  /**
++   * The built-in matches:
++   * - `exact`: `=`, which the per-filter index from {@link aggregateTableSql} serves.
++   * - `contains`: `instr(lower(field), operand)`; the operand is already
++   *   lower case. SQLite's `lower()` folds ASCII letters only, so stored
++   *   non-ASCII capitals (`Ü`) do not match a lower-case request (`ü`) here,
++   *   unlike in the in-memory repository.
++   */
++  static standard(): FilterSqlRegistry {
++    return new FilterSqlRegistry()
++      .register(ExactMatch.NAME, (field) => `${field} = ?`)
++      .register(ContainsMatch.NAME, (field) => `instr(lower(${field}), ?) > 0`);
++  }
++
++  /** Adds the SQL for a match name. */
++  register(match: string, builder: FilterSqlBuilder): this {
++    const key = match.toLowerCase();
++    if (this.#builders.has(key)) throw new ConfigurationError(`SQL for filter match ${match} is registered twice`);
++    this.#builders.set(key, builder);
++    return this;
++  }
++
++  /** The condition and bound value for one filter. */
++  condition(filter: FieldFilter): FilterCondition {
++    const builder = this.#builders.get(filter.match.name.toLowerCase());
++    if (!builder) throw new ConfigurationError(`no SQL for filter match "${filter.match.name}"`, [`known matches: ${[...this.#builders.keys()].join(', ')}`]);
++    return { sql: builder(bodyFieldExpression(filter.field)), value: filter.operand };
++  }
++}
+diff --git a/vendor/hub-framework/edge/src/persistence/d1/index.ts b/vendor/hub-framework/edge/src/persistence/d1/index.ts
+index 89f3694..f1beb5b 100644
+--- a/vendor/hub-framework/edge/src/persistence/d1/index.ts
++++ b/vendor/hub-framework/edge/src/persistence/d1/index.ts
+@@ -2,3 +2,4 @@ export { D1AggregateRepository } from './d1-aggregate-repository.js';
+ export { aggregateTableSql, assertIdentifier, bodyFieldExpression } from './aggregate-table.js';
+ export type { D1DatabaseLike, D1PreparedStatementLike, D1ResultLike } from './d1-database.js';
+ export { d1RepositoryFactory } from './d1-repository-factory.js';
++export { FilterSqlRegistry, type FilterCondition, type FilterSqlBuilder } from './filter-sql.js';
+diff --git a/vendor/hub-framework/edge/src/persistence/memory/memory-aggregate-repository.ts b/vendor/hub-framework/edge/src/persistence/memory/memory-aggregate-repository.ts
+index 8448778..024db34 100644
+--- a/vendor/hub-framework/edge/src/persistence/memory/memory-aggregate-repository.ts
++++ b/vendor/hub-framework/edge/src/persistence/memory/memory-aggregate-repository.ts
+@@ -29,7 +29,7 @@ export class MemoryAggregateRepository implements AggregateRepository {
+   async list(query: ListQuery): Promise<Page> {
+     const matching = [...this.#rows.values()]
+       .filter(({ record }) => record.status === query.status)
+-      .filter(({ record }) => [...query.filters].every(([field, value]) => record.body[field] === value))
++      .filter(({ record }) => query.fieldFilters.every((filter) => filter.accepts(record.body)))
+       .filter(({ searchText }) => SearchProjection.matches(searchText, query.words))
+       .sort((a, b) => b.sequence - a.sequence);
+     return {
+diff --git a/vendor/hub-framework/edge/src/service/query-parser.ts b/vendor/hub-framework/edge/src/service/query-parser.ts
+index 5296476..2cccc6d 100644
+--- a/vendor/hub-framework/edge/src/service/query-parser.ts
++++ b/vendor/hub-framework/edge/src/service/query-parser.ts
+@@ -1,4 +1,5 @@
+ import { ValidationError, type ValidationIssue } from '../core/errors.js';
++import { FieldFilter } from '../domain/field-filter.js';
+ import { ListQuery } from '../domain/list-query.js';
+ import type { AggregateDefinition } from '../domain/aggregate-definition.js';
+ 
+@@ -9,8 +10,8 @@ const MAX_WORDS = 10;
+ 
+ /**
+  * Reads list parameters from a URL: `status`, `q`, `limit`, `offset` and one
+- * parameter per filter field the descriptor declares. Unknown parameters are
+- * ignored. The status is not checked here; the service authorizes it first
++ * parameter per filter field the descriptor declares, compared with that
++ * field's match. Empty filter values and unknown parameters are ignored. The status is not checked here; the service authorizes it first
+  * so callers without rights get 401 rather than learning which states exist.
+  */
+ export class QueryParser {
+@@ -23,10 +24,10 @@ export class QueryParser {
+     const words = ListQuery.wordsOf(text);
+     if (words.length > MAX_WORDS) issues.push({ path: '/q', keyword: 'maxItems', message: `q may contain at most ${MAX_WORDS} words.` });
+ 
+-    const filters = new Map<string, string>();
+-    for (const field of this.definition.filterFields) {
++    const fieldFilters: FieldFilter[] = [];
++    for (const [field, match] of this.definition.filters) {
+       const value = params.get(field);
+-      if (value !== null && value !== '') filters.set(field, value);
++      if (value !== null && value !== '') fieldFilters.push(new FieldFilter(field, match, value));
+     }
+ 
+     const limit = this.#integer(params, 'limit', ListQuery.DEFAULT_LIMIT, 1, ListQuery.MAX_LIMIT, issues);
+@@ -35,7 +36,7 @@ export class QueryParser {
+ 
+     return new ListQuery({
+       status: params.get('status') || this.definition.lifecycle.defaultListState,
+-      filters,
++      fieldFilters,
+       words,
+       limit,
+       offset,
+diff --git a/vendor/hub-framework/edge/test/integration/d1-repository.test.ts b/vendor/hub-framework/edge/test/integration/d1-repository.test.ts
+index b9bf4ea..f028dbe 100644
+--- a/vendor/hub-framework/edge/test/integration/d1-repository.test.ts
++++ b/vendor/hub-framework/edge/test/integration/d1-repository.test.ts
+@@ -1,7 +1,7 @@
+ import { env } from 'cloudflare:workers';
+ import { describe, expect, it } from 'vitest';
+-import { AggregateRecord, ConfigurationError, ListQuery } from '../../src/index.js';
+-import { D1AggregateRepository, aggregateTableSql, d1RepositoryFactory } from '../../src/persistence/d1/index.js';
++import { AggregateRecord, ConfigurationError, FieldFilter, ListQuery, type FilterMatch } from '../../src/index.js';
++import { D1AggregateRepository, FilterSqlRegistry, aggregateTableSql, d1RepositoryFactory } from '../../src/persistence/d1/index.js';
+ import { describeRepositoryContract } from '../support/repository-contract.js';
+ import { freshTable } from './database.js';
+ 
+@@ -40,6 +40,19 @@ describe('D1 table layout', () => {
+     expect(page.total).toBe(1);
+   });
+ 
++  it('turns custom filter matches into SQL through its FilterSqlRegistry', async () => {
++    const table = await freshTable();
++    const prefix: FilterMatch = { name: 'prefix', normalize: (value) => value, test: (candidate, operand) => typeof candidate === 'string' && candidate.startsWith(operand) };
++    const filterSql = FilterSqlRegistry.standard().register('prefix', (field) => `instr(${field}, ?) = 1`);
++    const repository = new D1AggregateRepository(env.DB, table, 'resource', filterSql);
++    for (const [id, location] of [['c1', 'Albany, NY'], ['c2', 'East Albany']] as const) {
++      await repository.insert(AggregateRecord.create({ id, aggregate: 'resource', status: 'approved', body: { title: id, kind: 'event', location }, schemaVersion: 'v1', now: new Date() }), id);
++    }
++    const page = await repository.list(new ListQuery({ status: 'approved', fieldFilters: [new FieldFilter('location', prefix, 'Albany')] }));
++    expect(page.items.map((item) => item.id)).toEqual(['c1']);
++    await expect(new D1AggregateRepository(env.DB, table).list(new ListQuery({ status: 'approved', fieldFilters: [new FieldFilter('location', prefix, 'Albany')] }))).rejects.toThrow(/no SQL for filter match "prefix"/u);
++  });
++
+   it('builds repositories from descriptor targets through d1RepositoryFactory', async () => {
+     const table = await freshTable();
+     const factory = d1RepositoryFactory(env as unknown as Record<string, unknown>);
+diff --git a/vendor/hub-framework/edge/test/support/fixtures.ts b/vendor/hub-framework/edge/test/support/fixtures.ts
+index d117fef..f01794a 100644
+--- a/vendor/hub-framework/edge/test/support/fixtures.ts
++++ b/vendor/hub-framework/edge/test/support/fixtures.ts
+@@ -53,6 +53,20 @@ export const RESOURCE_DESCRIPTOR_DOCUMENT = {
+ 
+ export const RESOURCE_DESCRIPTOR: AggregateDescriptor = parseAggregateDescriptor(RESOURCE_DESCRIPTOR_DOCUMENT);
+ 
++/** The Resource descriptor with a different `query` block. */
++export function resourceDescriptorWithQuery(query: Readonly<Record<string, unknown>>): AggregateDescriptor {
++  const document = structuredClone(RESOURCE_DESCRIPTOR_DOCUMENT) as unknown as { spec: { query: unknown } };
++  document.spec.query = query;
++  return parseAggregateDescriptor(document);
++}
++
++/** The Resource descriptor that also filters `?location=` by case-insensitive substring. */
++export const LOCATED_RESOURCE_DESCRIPTOR: AggregateDescriptor = resourceDescriptorWithQuery({
++  search: ['title', 'description'],
++  filters: ['kind'],
++  matchFilters: { location: 'contains' },
++});
++
+ /** A clock that only moves when told to. */
+ export class FixedClock implements Clock {
+   constructor(private current = new Date('2026-12-01T12:00:00.000Z')) {}
+@@ -95,9 +109,12 @@ export function resourceSchemas(): SchemaRegistry {
+ }
+ 
+ /** A hub serving the Resource aggregate from the given repository. */
+-export function buildResourceHub(repository: AggregateRepository, options: { clock?: Clock; logger?: MemoryLogger; ids?: IdGenerator } = {}): Hub {
++export function buildResourceHub(
++  repository: AggregateRepository,
++  options: { clock?: Clock; logger?: MemoryLogger; ids?: IdGenerator; descriptor?: AggregateDescriptor } = {},
++): Hub {
+   return Hub.create({
+-    descriptors: [RESOURCE_DESCRIPTOR],
++    descriptors: [options.descriptor ?? RESOURCE_DESCRIPTOR],
+     schemas: resourceSchemas(),
+     repositories: new RepositoryRegistry().register('Test', () => repository),
+     authenticator: new BearerTokenAuthenticator(ADMIN_TOKEN),
+diff --git a/vendor/hub-framework/edge/test/support/repository-contract.ts b/vendor/hub-framework/edge/test/support/repository-contract.ts
+index c4352f1..cba221e 100644
+--- a/vendor/hub-framework/edge/test/support/repository-contract.ts
++++ b/vendor/hub-framework/edge/test/support/repository-contract.ts
+@@ -1,5 +1,5 @@
+ import { describe, expect, it } from 'vitest';
+-import { AggregateRecord, ListQuery, type AggregateRepository } from '../../src/index.js';
++import { AggregateRecord, ContainsMatch, FieldFilter, ListQuery, type AggregateRepository } from '../../src/index.js';
+ 
+ const at = (iso: string): Date => new Date(iso);
+ 
+@@ -63,6 +63,28 @@ export function describeRepositoryContract(name: string, makeRepository: () => P
+       expect(substring.items.map((item) => item.id).sort()).toEqual(['f1', 'f3']);
+     });
+ 
++    it('filters by a contained value ignoring case, never matching a missing field', async () => {
++      const repository = await makeRepository();
++      const items = [
++        record('l1', 'approved', { title: 'Clinic', kind: 'medical', location: 'Albany, NY' }),
++        record('l2', 'approved', { title: 'Shelter', kind: 'housing', location: 'Downtown ALBANY' }),
++        record('l3', 'approved', { title: 'Hotline', kind: 'housing' }),
++        record('l4', 'approved', { title: 'Food bank', kind: 'housing', location: 'Troy, NY' }),
++        record('l5', 'pending', { title: 'Beds', kind: 'housing', location: 'Albany' }),
++      ];
++      for (const item of items) await repository.insert(item, search(item.body));
++      const nearAlbany = new FieldFilter('location', new ContainsMatch(), 'ALBANY');
++      const anyKind = await repository.list(new ListQuery({ status: 'approved', fieldFilters: [nearAlbany] }));
++      expect(anyKind.items.map((item) => item.id)).toEqual(['l2', 'l1']);
++      expect(anyKind.total).toBe(2);
++      const housing = await repository.list(new ListQuery({ status: 'approved', filters: new Map([['kind', 'housing']]), fieldFilters: [nearAlbany] }));
++      expect(housing.items.map((item) => item.id)).toEqual(['l2']);
++      for (const pattern of ['%', '_', "' or 1=1 --"]) {
++        const page = await repository.list(new ListQuery({ status: 'approved', fieldFilters: [new FieldFilter('location', new ContainsMatch(), pattern)] }));
++        expect(page.items, pattern).toHaveLength(0);
++      }
++    });
++
+     it('treats search words as text, not as SQL or LIKE patterns', async () => {
+       const repository = await makeRepository();
+       const item = record('w1', 'approved', { title: 'Plain title', kind: 'event' });
+diff --git a/vendor/hub-framework/edge/test/unit/aggregate-definition.test.ts b/vendor/hub-framework/edge/test/unit/aggregate-definition.test.ts
+new file mode 100644
+index 0000000..e16e5a9
+--- /dev/null
++++ b/vendor/hub-framework/edge/test/unit/aggregate-definition.test.ts
+@@ -0,0 +1,44 @@
++import { describe, expect, it } from 'vitest';
++import { AggregateDefinition, ConfigurationError, ContainsMatch, ExactMatch, FilterMatchRegistry, type FilterMatch } from '../../src/index.js';
++import { LOCATED_RESOURCE_DESCRIPTOR, RESOURCE_DESCRIPTOR, resourceDescriptorWithQuery, resourceSchemas } from '../support/fixtures.js';
++
++const problemsOf = (build: () => unknown): readonly string[] => {
++  try {
++    build();
++  } catch (error) {
++    if (error instanceof ConfigurationError) return error.problems;
++    throw error;
++  }
++  return [];
++};
++
++describe('AggregateDefinition filters', () => {
++  it('matches `filters` exactly', () => {
++    const definition = AggregateDefinition.create(RESOURCE_DESCRIPTOR, resourceSchemas());
++    expect([...definition.filters.keys()]).toEqual(['kind']);
++    expect(definition.filters.get('kind')).toBeInstanceOf(ExactMatch);
++    expect(definition.filterFields).toEqual(new Set(['kind']));
++  });
++
++  it('resolves `matchFilters` by match name', () => {
++    const definition = AggregateDefinition.create(LOCATED_RESOURCE_DESCRIPTOR, resourceSchemas());
++    expect(definition.filters.get('location')).toBeInstanceOf(ContainsMatch);
++    expect(definition.filterFields).toEqual(new Set(['kind', 'location']));
++  });
++
++  it('uses matches registered by the app', () => {
++    const near: FilterMatch = { name: 'near', normalize: (value) => value, test: () => true };
++    const descriptor = resourceDescriptorWithQuery({ matchFilters: { location: 'near' } });
++    const definition = AggregateDefinition.create(descriptor, resourceSchemas(), FilterMatchRegistry.standard().register(near));
++    expect(definition.filters.get('location')).toBe(near);
++  });
++
++  it('reports unknown matches, repeated fields and fields the schema lacks together', () => {
++    const descriptor = resourceDescriptorWithQuery({ filters: ['kind'], matchFilters: { location: 'fuzzy', kind: 'contains', nickname: 'contains' } });
++    expect(problemsOf(() => AggregateDefinition.create(descriptor, resourceSchemas()))).toEqual([
++      'query field "location" uses unknown filter match "fuzzy"; known: exact, contains',
++      'query field "kind" is declared as a filter more than once',
++      'query field "nickname" is not a property of schema Resource@v1.0.0',
++    ]);
++  });
++});
+diff --git a/vendor/hub-framework/edge/test/unit/descriptor.test.ts b/vendor/hub-framework/edge/test/unit/descriptor.test.ts
+index a5a3fa0..0d38185 100644
+--- a/vendor/hub-framework/edge/test/unit/descriptor.test.ts
++++ b/vendor/hub-framework/edge/test/unit/descriptor.test.ts
+@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
+ import { describe, expect, it } from 'vitest';
+ import { ConfigurationError, DEFAULT_LIFECYCLE, parseAggregateDescriptor } from '../../src/index.js';
+ import { parseAggregateDescriptorYaml } from '../../src/descriptor/yaml.js';
+-import { RESOURCE_DESCRIPTOR, RESOURCE_DESCRIPTOR_DOCUMENT } from '../support/fixtures.js';
++import { LOCATED_RESOURCE_DESCRIPTOR, RESOURCE_DESCRIPTOR, RESOURCE_DESCRIPTOR_DOCUMENT, resourceDescriptorWithQuery } from '../support/fixtures.js';
+ 
+ const goExample = (name: string): string => readFileSync(new URL(`../../../example/recipe-app/aggregates/${name}`, import.meta.url), 'utf8');
+ 
+@@ -71,6 +71,25 @@ describe('parseAggregateDescriptor', () => {
+     );
+   });
+ 
++  it('reads match filters by field name, leaving them out when undeclared', () => {
++    expect(LOCATED_RESOURCE_DESCRIPTOR.query).toEqual({ search: ['title', 'description'], filters: ['kind'], matchFilters: { location: 'contains' } });
++    expect(RESOURCE_DESCRIPTOR.query).not.toHaveProperty('matchFilters');
++  });
++
++  it('reports match filters that are not field-to-name pairs', () => {
++    const problemsOf = (matchFilters: unknown): readonly string[] => {
++      try {
++        resourceDescriptorWithQuery({ matchFilters });
++      } catch (error) {
++        return (error as ConfigurationError).problems;
++      }
++      return [];
++    };
++    expect(problemsOf(['location'])).toEqual(['spec.query.matchFilters: must be an object']);
++    expect(problemsOf({ location: '' })).toEqual(['spec.query.matchFilters.location: must be a non-empty string']);
++    expect(problemsOf({ 'loc ation': 'contains' })).toEqual(['spec.query.matchFilters: "loc ation" is not a plain field name']);
++  });
++
+   it('lets a later handler win when two list the same method, like the Go hub', () => {
+     const document = structuredClone(RESOURCE_DESCRIPTOR_DOCUMENT) as unknown as { spec: { handlers: unknown[] } };
+     document.spec.handlers.push({ methods: ['GET'], target: { name: 'persistResource', type: 'Test' } });
+diff --git a/vendor/hub-framework/edge/test/unit/filter-match.test.ts b/vendor/hub-framework/edge/test/unit/filter-match.test.ts
+new file mode 100644
+index 0000000..4165d3f
+--- /dev/null
++++ b/vendor/hub-framework/edge/test/unit/filter-match.test.ts
+@@ -0,0 +1,66 @@
++import { describe, expect, it } from 'vitest';
++import { ConfigurationError, ContainsMatch, ExactMatch, FieldFilter, FilterMatchRegistry, type FilterMatch } from '../../src/index.js';
++
++describe('ExactMatch', () => {
++  const match = new ExactMatch();
++
++  it('keeps the requested value and accepts only an equal stored value', () => {
++    expect(match.normalize('Housing')).toBe('Housing');
++    expect(match.test('housing', 'housing')).toBe(true);
++    expect(match.test('Housing', 'housing')).toBe(false);
++    expect(match.test(undefined, 'housing')).toBe(false);
++  });
++});
++
++describe('ContainsMatch', () => {
++  const match = new ContainsMatch();
++
++  it('lower-cases the requested value', () => {
++    expect(match.normalize('ALBany')).toBe('albany');
++  });
++
++  it('accepts text containing the operand in any case', () => {
++    for (const stored of ['Albany, NY', 'Downtown ALBANY', 'albany']) expect(match.test(stored, 'albany'), stored).toBe(true);
++    expect(match.test('Troy, NY', 'albany')).toBe(false);
++  });
++
++  it('never accepts missing or non-text values', () => {
++    for (const stored of [undefined, null, 42, ['albany'], { city: 'albany' }]) expect(match.test(stored, 'albany')).toBe(false);
++  });
++});
++
++describe('FilterMatchRegistry', () => {
++  it('holds exact and contains by default and finds names in any case', () => {
++    const registry = FilterMatchRegistry.standard();
++    expect(registry.names()).toEqual(['exact', 'contains']);
++    expect(registry.find('CONTAINS')).toBeInstanceOf(ContainsMatch);
++    expect(registry.exact).toBeInstanceOf(ExactMatch);
++    expect(registry.find('fuzzy')).toBeUndefined();
++  });
++
++  it('takes custom matches and refuses a name twice', () => {
++    const prefix: FilterMatch = { name: 'prefix', normalize: (value) => value, test: (candidate, operand) => typeof candidate === 'string' && candidate.startsWith(operand) };
++    const registry = FilterMatchRegistry.standard().register(prefix);
++    expect(registry.find('prefix')).toBe(prefix);
++    expect(() => registry.register(new ContainsMatch())).toThrow(ConfigurationError);
++  });
++
++  it('reports a missing exact match instead of guessing', () => {
++    expect(() => new FilterMatchRegistry().exact).toThrow(ConfigurationError);
++  });
++});
++
++describe('FieldFilter', () => {
++  it('normalizes the operand once and keeps the requested value', () => {
++    const filter = new FieldFilter('location', new ContainsMatch(), 'ALBANY');
++    expect(filter).toMatchObject({ field: 'location', value: 'ALBANY', operand: 'albany' });
++    expect(Object.isFrozen(filter)).toBe(true);
++  });
++
++  it('tests one body field with its match', () => {
++    const filter = new FieldFilter('location', new ContainsMatch(), 'albany');
++    expect(filter.accepts({ location: 'Downtown ALBANY' })).toBe(true);
++    expect(filter.accepts({ title: 'Albany clinic' })).toBe(false);
++    expect(FieldFilter.exact('kind', 'housing').accepts({ kind: 'housing' })).toBe(true);
++  });
++});
+diff --git a/vendor/hub-framework/edge/test/unit/hub.test.ts b/vendor/hub-framework/edge/test/unit/hub.test.ts
+index c2ed2a3..156060a 100644
+--- a/vendor/hub-framework/edge/test/unit/hub.test.ts
++++ b/vendor/hub-framework/edge/test/unit/hub.test.ts
+@@ -9,7 +9,7 @@ import {
+   parseAggregateDescriptor,
+ } from '../../src/index.js';
+ import { describeHubContract } from '../support/hub-contract.js';
+-import { ADMIN_TOKEN, RESOURCE_DESCRIPTOR, RESOURCE_DESCRIPTOR_DOCUMENT, buildResourceHub, request, resourceSchemas } from '../support/fixtures.js';
++import { ADMIN_TOKEN, LOCATED_RESOURCE_DESCRIPTOR, RESOURCE_DESCRIPTOR, RESOURCE_DESCRIPTOR_DOCUMENT, buildResourceHub, request, resourceSchemas } from '../support/fixtures.js';
+ 
+ describeHubContract('Hub with the in-memory repository', () => buildResourceHub(new MemoryAggregateRepository()));
+ 
+@@ -70,6 +70,29 @@ describe('Hub', () => {
+     expect((await hub.handle(request('POST', '/api/resource/x/approve', { token: ADMIN_TOKEN }))).status).toBe(404);
+   });
+ 
++  it('lists approved records whose location contains ?location=, combined with kind and q', async () => {
++    const hub = buildResourceHub(new MemoryAggregateRepository(), { descriptor: LOCATED_RESOURCE_DESCRIPTOR });
++    const submit = async (payload: Record<string, unknown>, approve = true): Promise<string> => {
++      const id = ((await (await hub.handle(request('POST', '/api/resource', { json: payload }))).json()) as { id: string }).id;
++      if (approve) await hub.handle(request('POST', `/api/resource/${id}/approve`, { token: ADMIN_TOKEN }));
++      return id;
++    };
++    const list = async (query: string): Promise<{ ids: string[]; total: number }> => {
++      const body = (await (await hub.handle(request('GET', `/api/resource?${query}`))).json()) as { items: { id: string }[]; total: number };
++      return { ids: body.items.map((item) => item.id), total: body.total };
++    };
++    const clinic = await submit({ title: 'Clinic hours', kind: 'medical', location: 'Albany, NY' });
++    const shelter = await submit({ title: 'Shelter beds', kind: 'housing', location: 'Downtown ALBANY' });
++    await submit({ title: 'Hotline', kind: 'housing' });
++    await submit({ title: 'Troy beds', kind: 'housing', location: 'Troy, NY' });
++    await submit({ title: 'Pending beds', kind: 'housing', location: 'Albany' }, false);
++
++    expect(await list('location=albany')).toEqual({ ids: [shelter, clinic], total: 2 });
++    expect(await list('location=albany&kind=housing')).toEqual({ ids: [shelter], total: 1 });
++    expect(await list('location=albany&q=clinic')).toEqual({ ids: [clinic], total: 1 });
++    expect((await list('location=')).total).toBe(4);
++  });
++
+   it('refuses misconfiguration at assembly time', () => {
+     const base = {
+       schemas: resourceSchemas(),
+diff --git a/vendor/hub-framework/edge/test/unit/query-parser.test.ts b/vendor/hub-framework/edge/test/unit/query-parser.test.ts
+index 3b9b3f4..c499d76 100644
+--- a/vendor/hub-framework/edge/test/unit/query-parser.test.ts
++++ b/vendor/hub-framework/edge/test/unit/query-parser.test.ts
+@@ -1,6 +1,6 @@
+ import { describe, expect, it } from 'vitest';
+-import { AggregateDefinition, ListQuery, QueryParser, ValidationError } from '../../src/index.js';
+-import { RESOURCE_DESCRIPTOR, resourceSchemas } from '../support/fixtures.js';
++import { AggregateDefinition, ContainsMatch, ExactMatch, ListQuery, QueryParser, ValidationError } from '../../src/index.js';
++import { LOCATED_RESOURCE_DESCRIPTOR, RESOURCE_DESCRIPTOR, resourceSchemas } from '../support/fixtures.js';
+ 
+ const parser = new QueryParser(AggregateDefinition.create(RESOURCE_DESCRIPTOR, resourceSchemas()));
+ const parse = (query: string): ListQuery => parser.parse(new URLSearchParams(query));
+@@ -25,6 +25,20 @@ describe('QueryParser', () => {
+     expect(query.status).toBe('pending');
+   });
+ 
++  it('gives each filter its declared match and ignores empty values', () => {
++    const located = new QueryParser(AggregateDefinition.create(LOCATED_RESOURCE_DESCRIPTOR, resourceSchemas()));
++    const query = located.parse(new URLSearchParams('kind=housing&location=ALBANY'));
++    expect(query.fieldFilters.map((filter) => [filter.field, filter.match, filter.operand])).toEqual([
++      ['kind', expect.any(ExactMatch), 'housing'],
++      ['location', expect.any(ContainsMatch), 'albany'],
++    ]);
++    expect([...query.filters]).toEqual([
++      ['kind', 'housing'],
++      ['location', 'ALBANY'],
++    ]);
++    expect(located.parse(new URLSearchParams('location=')).fieldFilters).toEqual([]);
++  });
++
+   it('reads limit and offset and refuses values out of range', () => {
+     expect(parse('limit=5&offset=10')).toMatchObject({ limit: 5, offset: 10 });
+     for (const bad of ['limit=0', 'limit=101', 'limit=abc', 'offset=-1', 'offset=1.5']) {

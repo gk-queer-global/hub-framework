@@ -1,0 +1,178 @@
+{
+  "format": 1,
+  "stack": "b",
+  "task": "fix-bug",
+  "resolved": true,
+  "parts": {
+    "build": true,
+    "failToPass": true,
+    "passToPass": true,
+    "ownTests": true
+  },
+  "workspace": "/home/user/round1/b-fix-bug",
+  "gradedAt": "2026-12-13T02:14:07.467Z",
+  "timings": {
+    "buildMs": 2595,
+    "startMs": 4737,
+    "conformanceMs": 309,
+    "ownTestsMs": 10837,
+    "totalMs": 18563
+  },
+  "change": {
+    "filesChanged": 3,
+    "insertions": 54,
+    "deletions": 13,
+    "files": [
+      "test/integration/application-d1.test.ts",
+      "vendor/hub-framework/edge/src/persistence/d1/d1-aggregate-repository.ts",
+      "vendor/hub-framework/edge/test/support/repository-contract.ts"
+    ]
+  },
+  "solver": {
+    "agent": "claude-opus-5-5-subagent",
+    "tokens": 199781,
+    "toolCalls": 17,
+    "wallTimeSeconds": 149.5
+  },
+  "build": {
+    "succeeded": true,
+    "durationMs": 2595,
+    "outcomes": [
+      {
+        "label": "edge library build",
+        "command": "/home/user/round1/b-fix-bug/node_modules/.bin/tsc -p tsconfig.build.json",
+        "exitCode": 0,
+        "succeeded": true,
+        "durationMs": 197,
+        "timedOut": false,
+        "outputTail": ""
+      },
+      {
+        "label": "react-router build",
+        "command": "/home/user/round1/b-fix-bug/node_modules/.bin/react-router build",
+        "exitCode": 0,
+        "succeeded": true,
+        "durationMs": 2398,
+        "timedOut": false,
+        "outputTail": "\u001b[33m▲ \u001b[43;33m[\u001b[43;30mWARNING\u001b[43;33m]\u001b[0m \u001b[1mProxy environment variables detected. We'll use your proxy for fetch requests.\u001b[0m\n\n\nUsing Vite Environment API\nvite v8.4.2 building client environment for production...\ntransforming...\n✓ 121 modules transformed.\nrendering chunks...\ncomputing gzip size...\nbuild/client/.assetsignore                         0.02 kB\nbuild/client/.vite/manifest.json                   3.88 kB │ gzip:  0.66 kB\nbuild/client/assets/app-D_leWXLh.css               2.86 kB │ gzip:  1.08 kB\nbuild/client/assets/admin-logout-BvRk9kiK.js       0.00 kB │ gzip:  0.02 kB\nbuild/client/assets/external-link-x6MpAKtA.js      0.18 kB │ gzip:  0.16 kB\nbuild/client/assets/date-label-BQSluAfW.js         0.19 kB │ gzip:  0.17 kB\nbuild/client/assets/submit-thanks-DFzHn6QK.js      0.63 kB │ gzip:  0.38 kB\nbuild/client/assets/admin-login-Bi1X0IoZ.js        0.99 kB │ gzip:  0.53 kB\nbuild/client/assets/resource-kind-4VqFzts-.js      1.37 kB │ gzip:  0.75 kB\nbuild/client/assets/resource-detail--Ylvp7yq.js    1.66 kB │ gzip:  0.68 kB\nbuild/client/assets/root-D9dtD7Kg.js               2.08 kB │ gzip:  0.90 kB\nbuild/client/assets/directory-C_AImpCR.js          2.35 kB │ gzip:  1.00 kB\nbuild/client/assets/admin-queue-D392B9G0.js        2.69 kB │ gzip:  1.04 kB\nbuild/client/assets/submit-knwFHYqu.js             4.38 kB │ gzip:  1.83 kB\nbuild/client/assets/lib-D2v3cayp.js               10.34 kB │ gzip:  4.15 kB\nbuild/client/assets/jsx-runtime-7pRMHVaQ.js      125.25 kB │ gzip: 41.07 kB\nbuild/client/assets/entry.client-Ca8hqgh_.js     222.52 kB │ gzip: 69.63 kB\n\n✓ built in 359ms\nvite v8.4.2 building ssr environment for production...\ntransforming...\n✓ 173 modules transformed.\nrendering chunks...\ncomputing gzip size...\nbuild/server/.vite/manifest.json                    1.05 kB │ gzip:   0.33 kB\nbuild/server/wrangler.json                          1.51 kB │ gzip:   0.75 kB\nbuild/server/assets/app-D_leWXLh.css                2.86 kB │ gzip:   1.08 kB\nbuild/server/assets/rolldown-runtime-nwr4M8im.js    1.50 kB │ gzip:   0.68 kB\nbuild/server/assets/resource-DqfMArxj.js          142.22 kB │ gzip:  35.95 kB │ map:   365.25 kB\nbuild/server/index.js                             163.07 kB │ gzip:  41.98 kB │ map:   300.32 kB\nbuild/server/assets/server-build-S_1o3yXa.js      642.05 kB │ gzip: 132.48 kB │ map: 1,169.59 kB\n\n✓ built in 327ms\n"
+      }
+    ]
+  },
+  "failToPass": {
+    "label": "hidden",
+    "passed": 1,
+    "total": 1,
+    "allPassed": true,
+    "cases": [
+      {
+        "file": "01-every-word-must-match.yaml",
+        "name": "a search for several words returns only resources containing every word",
+        "passed": true
+      }
+    ]
+  },
+  "passToPass": {
+    "label": "original",
+    "passed": 9,
+    "total": 9,
+    "allPassed": true,
+    "cases": [
+      {
+        "file": "01-health.yaml",
+        "name": "health check answers",
+        "passed": true
+      },
+      {
+        "file": "02-submit-pending.yaml",
+        "name": "a submitted resource starts as pending and is hidden from the public",
+        "passed": true
+      },
+      {
+        "file": "03-validation.yaml",
+        "name": "submissions that break the schema are refused",
+        "passed": true
+      },
+      {
+        "file": "04-approve-flow.yaml",
+        "name": "an approved resource becomes public",
+        "passed": true
+      },
+      {
+        "file": "05-reject-flow.yaml",
+        "name": "a rejected resource stays hidden",
+        "passed": true
+      },
+      {
+        "file": "06-admin-auth.yaml",
+        "name": "admin actions need a valid admin token",
+        "passed": true
+      },
+      {
+        "file": "07-not-found.yaml",
+        "name": "unknown ids are not found",
+        "passed": true
+      },
+      {
+        "file": "08-search-and-filter.yaml",
+        "name": "search and kind filter return only matching approved resources",
+        "passed": true
+      },
+      {
+        "file": "09-method-not-allowed.yaml",
+        "name": "records cannot be deleted",
+        "passed": true
+      }
+    ]
+  },
+  "ownTests": {
+    "succeeded": true,
+    "durationMs": 10837,
+    "outcomes": [
+      {
+        "label": "app typecheck",
+        "command": "npm run typecheck",
+        "exitCode": 0,
+        "succeeded": true,
+        "durationMs": 3334,
+        "timedOut": false,
+        "outputTail": "\n> qg-application@0.1.0 typecheck\n> wrangler types && react-router typegen && tsc -b && tsc -p test && tsc -p test/integration\n\n\u001b[33m▲ \u001b[43;33m[\u001b[43;30mWARNING\u001b[43;33m]\u001b[0m \u001b[1mProxy environment variables detected. We'll use your proxy for fetch requests.\u001b[0m\n\n\n\n ⛅️ wrangler 4.173.1\n────────────────────\n\u001b[33m▲ \u001b[43;33m[\u001b[43;30mWARNING\u001b[43;33m]\u001b[0m \u001b[1mUSE `cf`, THE CLOUDFLARE CLI\u001b[0m\n\n  `cf` 1.0 is now Cloudflare's recommended default CLI.\n  Use it alongside Wrangler for account and platform resource tasks, and find commands in plain language.\n  For Workers, `cf` offers typed configuration and reusable builds.\n  \n  Global install (`npm install -g cf@latest`) or read-only migration preview (`npx cf migrate --dry-run`).\n  Each option requires explicit user approval before running or installing `cf` or changing the project.\n  Read the docs at \u001b[4mhttps://developers.cloudflare.com/cf/\u001b[0m\n  Set WRANGLER_HIDE_BANNER=true to hide the Wrangler banner.\n\n\nGenerating project types...\n\ninterface __BaseEnv_Env {\n\tDB: D1Database;\n\tLOG_LEVEL: \"INFO\";\n}\ndeclare namespace Cloudflare {\n\tinterface GlobalProps {\n\t\tmainModule: typeof import(\"./workers/app\");\n\t}\n\tinterface Env extends __BaseEnv_Env {}\n}\ninterface Env extends __BaseEnv_Env {}\ntype StringifyValues<EnvType extends Record<string, unknown>> = {\n\t[Binding in keyof EnvType]: EnvType[Binding] extends string ? EnvType[Binding] : string;\n};\ndeclare namespace NodeJS {\n\tinterface ProcessEnv extends StringifyValues<Pick<Cloudflare.Env, \"LOG_LEVEL\">> {}\n}\n\nGenerating runtime types...\n\nRuntime types generated.\n\n\n✨ Types written to worker-configuration.d.ts\n\n📖 Read about runtime types\nhttps://developers.cloudflare.com/workers/languages/typescript/#generate-types\n📣 Remember to rerun 'wrangler types' after you change your wrangler.jsonc file.\n\n\u001b[33m▲ \u001b[43;33m[\u001b[43;30mWARNING\u001b[43;33m]\u001b[0m \u001b[1mProxy environment variables detected. We'll use your proxy for fetch requests.\u001b[0m\n\n\n"
+      },
+      {
+        "label": "app unit",
+        "command": "npm run test:unit",
+        "exitCode": 0,
+        "succeeded": true,
+        "durationMs": 1727,
+        "timedOut": false,
+        "outputTail": "\n> qg-application@0.1.0 test:unit\n> vitest run --project unit\n\n\n RUN  v5.1.2 /home/user/round1/b-fix-bug\n\n\n Test Files  7 passed (7)\n      Tests  77 passed (77)\n   Start at  02:14:19\n   Duration  764ms (import 47%, tests 30%, transform 21%, worker 3%)\n\n"
+      },
+      {
+        "label": "app integration",
+        "command": "npm run test:integration",
+        "exitCode": 0,
+        "succeeded": true,
+        "durationMs": 2563,
+        "timedOut": false,
+        "outputTail": "\n> qg-application@0.1.0 test:integration\n> vitest run --project integration\n\n\n RUN  v5.1.2 /home/user/round1/b-fix-bug\n\n\n Test Files  2 passed (2)\n      Tests  9 passed (9)\n   Start at  02:14:21\n   Duration  1.52s (transform 73%, import 18%, tests 4%, worker 3%, setup 2%)\n\n"
+      },
+      {
+        "label": "edge typecheck",
+        "command": "npm run typecheck",
+        "exitCode": 0,
+        "succeeded": true,
+        "durationMs": 602,
+        "timedOut": false,
+        "outputTail": "\n> @queerglobal/hub-edge@0.1.0 typecheck\n> tsc -p tsconfig.json --noEmit && tsc -p test/integration/tsconfig.json --noEmit\n\n"
+      },
+      {
+        "label": "edge tests",
+        "command": "npm run test",
+        "exitCode": 0,
+        "succeeded": true,
+        "durationMs": 2611,
+        "timedOut": false,
+        "outputTail": "\n> @queerglobal/hub-edge@0.1.0 test\n> vitest run\n\n\n RUN  v5.1.2 /home/user/round1/b-fix-bug/vendor/hub-framework/edge\n\n\n Test Files  15 passed (15)\n      Tests  138 passed (138)\n   Start at  02:14:24\n   Duration  1.63s (tests 35%, import 34%, transform 25%, worker 6%)\n\n    Isolate  15 workers spawned · ~197ms startup each (spawn + environment, per file)\n             at least ~788ms faster with isolate: false — reuses workers across files instead of one per file\n\n"
+      }
+    ]
+  }
+}

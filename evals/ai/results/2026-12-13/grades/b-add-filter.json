@@ -1,0 +1,202 @@
+{
+  "format": 1,
+  "stack": "b",
+  "task": "add-filter",
+  "resolved": true,
+  "parts": {
+    "build": true,
+    "failToPass": true,
+    "passToPass": true,
+    "ownTests": true
+  },
+  "workspace": "/home/user/round1/b-add-filter",
+  "gradedAt": "2026-12-13T02:13:45.226Z",
+  "timings": {
+    "buildMs": 2550,
+    "startMs": 4014,
+    "conformanceMs": 346,
+    "ownTestsMs": 10705,
+    "totalMs": 17707
+  },
+  "change": {
+    "filesChanged": 27,
+    "insertions": 585,
+    "deletions": 46,
+    "files": [
+      "aggregates/resource.aggregate.yaml",
+      "app/routes/directory.tsx",
+      "app/server/resource-directory.server.ts",
+      "docs/manual-test-steps.md",
+      "test/e2e/pages.test.ts",
+      "test/integration/application-d1.test.ts",
+      "test/unit/application.test.ts",
+      "vendor/hub-framework/edge/README.md",
+      "vendor/hub-framework/edge/src/descriptor/aggregate-descriptor.ts",
+      "vendor/hub-framework/edge/src/domain/aggregate-definition.ts",
+      "vendor/hub-framework/edge/src/domain/field-filter.ts",
+      "vendor/hub-framework/edge/src/domain/filter-match.ts",
+      "vendor/hub-framework/edge/src/domain/list-query.ts",
+      "vendor/hub-framework/edge/src/index.ts",
+      "vendor/hub-framework/edge/src/persistence/d1/d1-aggregate-repository.ts",
+      "vendor/hub-framework/edge/src/persistence/d1/filter-sql.ts",
+      "vendor/hub-framework/edge/src/persistence/d1/index.ts",
+      "vendor/hub-framework/edge/src/persistence/memory/memory-aggregate-repository.ts",
+      "vendor/hub-framework/edge/src/service/query-parser.ts",
+      "vendor/hub-framework/edge/test/integration/d1-repository.test.ts",
+      "vendor/hub-framework/edge/test/support/fixtures.ts",
+      "vendor/hub-framework/edge/test/support/repository-contract.ts",
+      "vendor/hub-framework/edge/test/unit/aggregate-definition.test.ts",
+      "vendor/hub-framework/edge/test/unit/descriptor.test.ts",
+      "vendor/hub-framework/edge/test/unit/filter-match.test.ts",
+      "vendor/hub-framework/edge/test/unit/hub.test.ts",
+      "vendor/hub-framework/edge/test/unit/query-parser.test.ts"
+    ]
+  },
+  "solver": {
+    "agent": "claude-opus-5-5-subagent",
+    "tokens": 265911,
+    "toolCalls": 37,
+    "wallTimeSeconds": 401.1
+  },
+  "build": {
+    "succeeded": true,
+    "durationMs": 2550,
+    "outcomes": [
+      {
+        "label": "edge library build",
+        "command": "/home/user/round1/b-add-filter/node_modules/.bin/tsc -p tsconfig.build.json",
+        "exitCode": 0,
+        "succeeded": true,
+        "durationMs": 201,
+        "timedOut": false,
+        "outputTail": ""
+      },
+      {
+        "label": "react-router build",
+        "command": "/home/user/round1/b-add-filter/node_modules/.bin/react-router build",
+        "exitCode": 0,
+        "succeeded": true,
+        "durationMs": 2349,
+        "timedOut": false,
+        "outputTail": "\u001b[33m▲ \u001b[43;33m[\u001b[43;30mWARNING\u001b[43;33m]\u001b[0m \u001b[1mProxy environment variables detected. We'll use your proxy for fetch requests.\u001b[0m\n\n\nUsing Vite Environment API\nvite v8.4.2 building client environment for production...\ntransforming...\n✓ 121 modules transformed.\nrendering chunks...\ncomputing gzip size...\nbuild/client/.assetsignore                         0.02 kB\nbuild/client/.vite/manifest.json                   3.88 kB │ gzip:  0.66 kB\nbuild/client/assets/app-D_leWXLh.css               2.86 kB │ gzip:  1.08 kB\nbuild/client/assets/admin-logout-BvRk9kiK.js       0.00 kB │ gzip:  0.02 kB\nbuild/client/assets/external-link-x6MpAKtA.js      0.18 kB │ gzip:  0.16 kB\nbuild/client/assets/date-label-BQSluAfW.js         0.19 kB │ gzip:  0.17 kB\nbuild/client/assets/submit-thanks-DFzHn6QK.js      0.63 kB │ gzip:  0.38 kB\nbuild/client/assets/admin-login-Bi1X0IoZ.js        0.99 kB │ gzip:  0.53 kB\nbuild/client/assets/resource-kind-4VqFzts-.js      1.37 kB │ gzip:  0.75 kB\nbuild/client/assets/resource-detail--Ylvp7yq.js    1.66 kB │ gzip:  0.68 kB\nbuild/client/assets/root-D9dtD7Kg.js               2.08 kB │ gzip:  0.90 kB\nbuild/client/assets/directory-BBKx70lV.js          2.57 kB │ gzip:  1.03 kB\nbuild/client/assets/admin-queue-D392B9G0.js        2.69 kB │ gzip:  1.04 kB\nbuild/client/assets/submit-knwFHYqu.js             4.38 kB │ gzip:  1.83 kB\nbuild/client/assets/lib-D2v3cayp.js               10.34 kB │ gzip:  4.15 kB\nbuild/client/assets/jsx-runtime-7pRMHVaQ.js      125.25 kB │ gzip: 41.07 kB\nbuild/client/assets/entry.client-Ca8hqgh_.js     222.52 kB │ gzip: 69.63 kB\n\n✓ built in 331ms\nvite v8.4.2 building ssr environment for production...\ntransforming...\n✓ 176 modules transformed.\nrendering chunks...\ncomputing gzip size...\nbuild/server/.vite/manifest.json                    1.06 kB │ gzip:   0.33 kB\nbuild/server/wrangler.json                          1.52 kB │ gzip:   0.75 kB\nbuild/server/assets/app-D_leWXLh.css                2.86 kB │ gzip:   1.08 kB\nbuild/server/assets/rolldown-runtime-nwr4M8im.js    1.50 kB │ gzip:   0.68 kB\nbuild/server/assets/resource-DqfMArxj.js          142.22 kB │ gzip:  35.95 kB │ map:   365.25 kB\nbuild/server/index.js                             169.30 kB │ gzip:  43.77 kB │ map:   311.11 kB\nbuild/server/assets/server-build-CAjqBts7.js      642.54 kB │ gzip: 132.53 kB │ map: 1,170.22 kB\n\n✓ built in 265ms\n"
+      }
+    ]
+  },
+  "failToPass": {
+    "label": "hidden",
+    "passed": 1,
+    "total": 1,
+    "allPassed": true,
+    "cases": [
+      {
+        "file": "01-location-filter.yaml",
+        "name": "location filter keeps approved resources whose location contains the text, ignoring case",
+        "passed": true
+      }
+    ]
+  },
+  "passToPass": {
+    "label": "original",
+    "passed": 9,
+    "total": 9,
+    "allPassed": true,
+    "cases": [
+      {
+        "file": "01-health.yaml",
+        "name": "health check answers",
+        "passed": true
+      },
+      {
+        "file": "02-submit-pending.yaml",
+        "name": "a submitted resource starts as pending and is hidden from the public",
+        "passed": true
+      },
+      {
+        "file": "03-validation.yaml",
+        "name": "submissions that break the schema are refused",
+        "passed": true
+      },
+      {
+        "file": "04-approve-flow.yaml",
+        "name": "an approved resource becomes public",
+        "passed": true
+      },
+      {
+        "file": "05-reject-flow.yaml",
+        "name": "a rejected resource stays hidden",
+        "passed": true
+      },
+      {
+        "file": "06-admin-auth.yaml",
+        "name": "admin actions need a valid admin token",
+        "passed": true
+      },
+      {
+        "file": "07-not-found.yaml",
+        "name": "unknown ids are not found",
+        "passed": true
+      },
+      {
+        "file": "08-search-and-filter.yaml",
+        "name": "search and kind filter return only matching approved resources",
+        "passed": true
+      },
+      {
+        "file": "09-method-not-allowed.yaml",
+        "name": "records cannot be deleted",
+        "passed": true
+      }
+    ]
+  },
+  "ownTests": {
+    "succeeded": true,
+    "durationMs": 10705,
+    "outcomes": [
+      {
+        "label": "app typecheck",
+        "command": "npm run typecheck",
+        "exitCode": 0,
+        "succeeded": true,
+        "durationMs": 3325,
+        "timedOut": false,
+        "outputTail": "\n> qg-application@0.1.0 typecheck\n> wrangler types && react-router typegen && tsc -b && tsc -p test && tsc -p test/integration\n\n\u001b[33m▲ \u001b[43;33m[\u001b[43;30mWARNING\u001b[43;33m]\u001b[0m \u001b[1mProxy environment variables detected. We'll use your proxy for fetch requests.\u001b[0m\n\n\n\n ⛅️ wrangler 4.173.1\n────────────────────\n\u001b[33m▲ \u001b[43;33m[\u001b[43;30mWARNING\u001b[43;33m]\u001b[0m \u001b[1mUSE `cf`, THE CLOUDFLARE CLI\u001b[0m\n\n  `cf` 1.0 is now Cloudflare's recommended default CLI.\n  Use it alongside Wrangler for account and platform resource tasks, and find commands in plain language.\n  For Workers, `cf` offers typed configuration and reusable builds.\n  \n  Global install (`npm install -g cf@latest`) or read-only migration preview (`npx cf migrate --dry-run`).\n  Each option requires explicit user approval before running or installing `cf` or changing the project.\n  Read the docs at \u001b[4mhttps://developers.cloudflare.com/cf/\u001b[0m\n  Set WRANGLER_HIDE_BANNER=true to hide the Wrangler banner.\n\n\nGenerating project types...\n\ninterface __BaseEnv_Env {\n\tDB: D1Database;\n\tLOG_LEVEL: \"INFO\";\n}\ndeclare namespace Cloudflare {\n\tinterface GlobalProps {\n\t\tmainModule: typeof import(\"./workers/app\");\n\t}\n\tinterface Env extends __BaseEnv_Env {}\n}\ninterface Env extends __BaseEnv_Env {}\ntype StringifyValues<EnvType extends Record<string, unknown>> = {\n\t[Binding in keyof EnvType]: EnvType[Binding] extends string ? EnvType[Binding] : string;\n};\ndeclare namespace NodeJS {\n\tinterface ProcessEnv extends StringifyValues<Pick<Cloudflare.Env, \"LOG_LEVEL\">> {}\n}\n\nGenerating runtime types...\n\nRuntime types generated.\n\n\n✨ Types written to worker-configuration.d.ts\n\n📖 Read about runtime types\nhttps://developers.cloudflare.com/workers/languages/typescript/#generate-types\n📣 Remember to rerun 'wrangler types' after you change your wrangler.jsonc file.\n\n\u001b[33m▲ \u001b[43;33m[\u001b[43;30mWARNING\u001b[43;33m]\u001b[0m \u001b[1mProxy environment variables detected. We'll use your proxy for fetch requests.\u001b[0m\n\n\n"
+      },
+      {
+        "label": "app unit",
+        "command": "npm run test:unit",
+        "exitCode": 0,
+        "succeeded": true,
+        "durationMs": 1675,
+        "timedOut": false,
+        "outputTail": "\n> qg-application@0.1.0 test:unit\n> vitest run --project unit\n\n\n RUN  v5.1.2 /home/user/round1/b-add-filter\n\n\n Test Files  7 passed (7)\n      Tests  79 passed (79)\n   Start at  02:13:56\n   Duration  703ms (import 46%, tests 27%, transform 24%, worker 3%)\n\n"
+      },
+      {
+        "label": "app integration",
+        "command": "npm run test:integration",
+        "exitCode": 0,
+        "succeeded": true,
+        "durationMs": 2399,
+        "timedOut": false,
+        "outputTail": "\n> qg-application@0.1.0 test:integration\n> vitest run --project integration\n\n\n RUN  v5.1.2 /home/user/round1/b-add-filter\n\n\n Test Files  2 passed (2)\n      Tests  9 passed (9)\n   Start at  02:13:58\n   Duration  1.43s (transform 72%, import 19%, tests 4%, worker 3%, setup 2%)\n\n"
+      },
+      {
+        "label": "edge typecheck",
+        "command": "npm run typecheck",
+        "exitCode": 0,
+        "succeeded": true,
+        "durationMs": 583,
+        "timedOut": false,
+        "outputTail": "\n> @queerglobal/hub-edge@0.1.0 typecheck\n> tsc -p tsconfig.json --noEmit && tsc -p test/integration/tsconfig.json --noEmit\n\n"
+      },
+      {
+        "label": "edge tests",
+        "command": "npm run test",
+        "exitCode": 0,
+        "succeeded": true,
+        "durationMs": 2723,
+        "timedOut": false,
+        "outputTail": "\n> @queerglobal/hub-edge@0.1.0 test\n> vitest run\n\n\n RUN  v5.1.2 /home/user/round1/b-add-filter/vendor/hub-framework/edge\n\n\n Test Files  17 passed (17)\n      Tests  156 passed (156)\n   Start at  02:14:01\n   Duration  1.76s (import 34%, tests 33%, transform 28%, worker 5%)\n\n    Isolate  17 workers spawned · ~179ms startup each (spawn + environment, per file)\n             at least ~833ms faster with isolate: false — reuses workers across files instead of one per file\n\n"
+      }
+    ]
+  }
+}

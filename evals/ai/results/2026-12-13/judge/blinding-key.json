@@ -1,0 +1,42 @@
+{
+ "attempt-390": {
+  "stack": "a",
+  "task": "add-endpoint"
+ },
+ "attempt-463": {
+  "stack": "a",
+  "task": "add-field"
+ },
+ "attempt-392": {
+  "stack": "a",
+  "task": "add-filter"
+ },
+ "attempt-999": {
+  "stack": "a",
+  "task": "fix-bug"
+ },
+ "attempt-637": {
+  "stack": "a",
+  "task": "tighten-validation"
+ },
+ "attempt-581": {
+  "stack": "b",
+  "task": "add-endpoint"
+ },
+ "attempt-706": {
+  "stack": "b",
+  "task": "add-field"
+ },
+ "attempt-899": {
+  "stack": "b",
+  "task": "add-filter"
+ },
+ "attempt-574": {
+  "stack": "b",
+  "task": "fix-bug"
+ },
+ "attempt-993": {
+  "stack": "b",
+  "task": "tighten-validation"
+ }
+}
