@@ -1,6 +1,6 @@
 package model
 
-import "gopkg.in/yaml.v2"
+import "go.yaml.in/yaml/v2"
 
 type HubSpec struct {
 	APIVersion string `yaml:"apiVersion"`
