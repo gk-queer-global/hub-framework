@@ -1,0 +1,9 @@
+apiVersion: v1
+specType: Schemas
+spec:
+  compatibility: "backward"
+  schemas:
+    # The shared contract schema, read in place so both hub versions use one file.
+    - name: Resource
+      version: v1
+      fileName: "../../../../aggregates/resource/resource.schema.json"

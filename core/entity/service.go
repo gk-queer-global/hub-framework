@@ -3,6 +3,8 @@ package entity
 import (
 	"context"
 	"fmt"
+	"sort"
+	"strings"
 	"time"
 
 	domainerr "github.com/QueerGlobal/hub-framework/core/entity/error"
@@ -130,4 +132,15 @@ func (service *Service) SetHandler(method HTTPMethod, handler *Handler) {
 //   - map[HTTPMethod]*Handler: A map of HTTP methods to their respective handlers.
 func (service *Service) GetHandlers() map[HTTPMethod]*Handler {
 	return service.Methods
+}
+
+// AllowedMethods returns the methods this service has handlers for, sorted
+// and comma separated, as an HTTP Allow header expects.
+func (service *Service) AllowedMethods() string {
+	methods := make([]string, 0, len(service.Methods))
+	for method := range service.Methods {
+		methods = append(methods, method.String())
+	}
+	sort.Strings(methods)
+	return strings.Join(methods, ", ")
 }

@@ -34,21 +34,23 @@ func (c *Configurer) ConfigureHub(hub *entity.Hub) error {
 		return err
 	}
 
-	aggregateSpecs, err := c.readAggregateSpecs()
-	if err != nil {
-		return err
-	}
-
-	if err := c.applyAggregateSpecs(hub, aggregateSpecs); err != nil {
-		return err
-	}
-
+	// Schemas are registered before aggregates so tasks that need a schema
+	// (such as JSONSchemaValidator) can resolve it when they are built.
 	schemas, err := c.readSchemas()
 	if err != nil {
 		return err
 	}
 
 	if err := c.applySchemasSpec(hub, schemas); err != nil {
+		return err
+	}
+
+	aggregateSpecs, err := c.readAggregateSpecs()
+	if err != nil {
+		return err
+	}
+
+	if err := c.applyAggregateSpecs(hub, aggregateSpecs); err != nil {
 		return err
 	}
 
@@ -259,16 +261,21 @@ func (c *Configurer) buildTarget(target *model.Target) (entity.Target, error) {
 	return configuredTgt, nil
 }
 
+// buildWorkflow builds a workflow from its steps. An omitted (empty) step
+// list is an empty workflow, so a handler needs no placeholder steps.
 func (c *Configurer) buildWorkflow(workflow []model.Task) (entity.Workflow, error) {
-	if workflow == nil {
-		return nil, domainerr.ErrEmptyInput
-	}
-
 	var steps []*entity.WorkflowStep
 	for _, s := range workflow {
 		task, err := entity.GetTask(s.Type, s.Config)
 		if err != nil {
 			return nil, fmt.Errorf("failed to get task for step %s: %w", s.Name, err)
+		}
+		if s.When != nil {
+			condition, err := entity.NewTaskCondition(s.When.Methods, s.When.Paths)
+			if err != nil {
+				return nil, fmt.Errorf("step %s: %w", s.Name, err)
+			}
+			task = entity.NewConditionalTask(task, condition)
 		}
 
 		step := &entity.WorkflowStep{

@@ -86,6 +86,7 @@ type HTTPServiceRequest struct {
 	RequestMeta  RequestMeta      // Additional metadata about the request
 	Header       http.Header      // HTTP headers
 	Trailer      http.Header      // HTTP trailers
+	attributes   map[string]any   // values passed between pipeline stages; see AttributeCarrier
 }
 
 // MultipartData holds both regular form values and file data for multipart requests.

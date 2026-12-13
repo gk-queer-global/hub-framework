@@ -42,6 +42,15 @@ type Task struct {
 	OnError       string                 `yaml:"onError,omitempty"`
 	Enabled       bool                   `yaml:"enabled,omitempty"`
 	Config        map[string]interface{} `yaml:"config,omitempty"`
+	When          *TaskCondition         `yaml:"when,omitempty"`
+}
+
+// TaskCondition limits a step to requests with one of the given methods and
+// a path matching one of the given templates (such as "/api/resource/{id}").
+// An omitted list matches anything.
+type TaskCondition struct {
+	Methods []string `yaml:"methods,omitempty"`
+	Paths   []string `yaml:"paths,omitempty"`
 }
 
 func UnmarshalAggregate(specYaml []byte) (*AggregateSpec, error) {
