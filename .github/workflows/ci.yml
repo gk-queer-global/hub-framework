@@ -37,6 +37,17 @@ jobs:
       - run: pip install -r requirements.txt
       - run: python -m unittest discover -s tests -v
 
+  deploy-workflow-guards:
+    name: deploy workflow fork/push guards
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Require Dangerous-Workflow guards in deploy.yml
+        run: |
+          file=.github/workflows/deploy.yml
+          grep -Fq "workflow_run.event == 'push'" "$file"
+          grep -Fq "head_repository.full_name == github.repository" "$file"
+
   deploy-script:
     name: deploy script (shellcheck + integration tests)
     runs-on: ubuntu-latest

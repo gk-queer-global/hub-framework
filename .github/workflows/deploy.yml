@@ -30,7 +30,7 @@ env:
 jobs:
   railway:
     name: deploy ${{ matrix.service }} to Railway staging
-    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-latest
     strategy:
       max-parallel: 1
@@ -50,9 +50,17 @@ jobs:
             echo "::error::RAILWAY_TOKEN secret is not set on this repo"
             exit 1
           fi
+      - id: deploy-ref
+        name: Resolve commit to deploy
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "ref=${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
+          else
+            echo "ref=${{ github.event.workflow_run.head_sha }}" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          ref: ${{ steps.deploy-ref.outputs.ref }}
       - uses: actions/setup-node@v4
         with:
           node-version: 22
