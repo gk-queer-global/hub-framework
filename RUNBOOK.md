@@ -36,7 +36,7 @@ Test suites:
 ```sh
 go build ./... && go vet ./... && go test -race ./... -count=1         # Go unit + integration
 (cd integrations/python && python -W error::DeprecationWarning -m unittest discover -s tests -v)  # Python unit + integration
-govulncheck ./...                                                       # reachable Go vulnerabilities
+PATH="$(go env GOROOT)/bin:$PATH" GOTOOLCHAIN=local govulncheck ./...  # reachable Go vulnerabilities (pinned toolchain on PATH)
 pip-audit -r integrations/python/requirements.txt                       # Python dependency vulnerabilities
 python -m unittest discover -s scripts/tests -v                        # deploy script integration
 shellcheck scripts/*.sh
@@ -125,7 +125,7 @@ Run from the repository root in WSL (zsh). Each step names what to expect.
 
 1. `go version`. Expect `go1.27.x` (the `toolchain` line in `go.mod`; Go downloads it if your local Go is older).
 2. `GOTOOLCHAIN=go1.26.12 go test ./... -count=1`. Expect every package `ok`: the minimum supported release still builds the hub.
-3. `go install golang.org/x/vuln/cmd/govulncheck@latest && govulncheck ./...`. Expect `No vulnerabilities found.`
+3. `export PATH="$(go env GOROOT)/bin:$PATH" GOTOOLCHAIN=local && go install golang.org/x/vuln/cmd/govulncheck@v1.11.0 && govulncheck ./...`. Expect `No vulnerabilities found.` The first part puts the toolchain pinned in `go.mod` first on PATH: govulncheck checks the standard library with the language version of the `go` it finds there, and fails at `loading packages` ("requires go1.27 or later") when that is older.
 4. `python3 -m venv /tmp/hub-venv && /tmp/hub-venv/bin/pip install -r integrations/python/requirements.txt pip-audit && /tmp/hub-venv/bin/pip-audit -r integrations/python/requirements.txt`. Expect `No known vulnerabilities found`.
 5. `docker compose build --pull`. Expect both images to build from `golang:1.27.5-alpine3.25`, `alpine:3.25` and `python:3.13-slim`.
 

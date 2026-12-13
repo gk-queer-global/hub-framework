@@ -38,12 +38,28 @@ jobs:
   govulncheck:
     name: govulncheck (reachable Go vulnerabilities)
     runs-on: ubuntu-latest
+    # govulncheck type-checks the standard library with the language version of
+    # the `go` binary on PATH. If that binary is older than the toolchain go.mod
+    # pins, `go list` switches toolchains and govulncheck rejects newer stdlib
+    # syntax ("generic method requires go1.27"). Install exactly the pinned
+    # toolchain and forbid switching so both always agree.
+    env:
+      GOTOOLCHAIN: local
     steps:
       - uses: actions/checkout@v4
+      - name: Read the pinned toolchain from go.mod
+        id: toolchain
+        run: |
+          version="$(awk '$1 == "toolchain" { sub(/^go/, "", $2); print $2 }' go.mod)"
+          if [ -z "$version" ]; then
+            version="$(awk '$1 == "go" { print $2 }' go.mod)"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
+          go-version: ${{ steps.toolchain.outputs.version }}
           cache: true
+      - run: go version
       - run: go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
       - run: govulncheck -show verbose ./...
 
