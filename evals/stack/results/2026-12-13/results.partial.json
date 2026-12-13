@@ -1,0 +1,2570 @@
+{
+  "startedAt": "2026-12-13T01:22:24.695Z",
+  "finishedAt": "2026-12-13T01:22:41.186Z",
+  "profile": "full",
+  "settings": {
+    "profile": "full",
+    "load": {
+      "warmupSeconds": 3,
+      "durationSeconds": 10,
+      "repetitions": 3,
+      "connections": 32,
+      "fixedRateConnections": 64,
+      "readRatePerSecond": 200,
+      "writeRatePerSecond": 50,
+      "listLimit": 50
+    },
+    "fixture": {
+      "approved": 500,
+      "pending": 50,
+      "seed": 20261213,
+      "searchEvery": 10
+    },
+    "coldStartRuns": 10,
+    "setupRuns": 3,
+    "resourceUse": {
+      "idleSeconds": 3,
+      "loadSeconds": 15,
+      "sampleIntervalMs": 200
+    },
+    "casesDir": "/home/user/spike/hub-framework/conformance/cases",
+    "semgrepConfigs": [
+      "/tmp/semgrep-rules-src/semgrep-rules/go",
+      "/tmp/semgrep-rules-src/semgrep-rules/typescript",
+      "/tmp/semgrep-rules-src/semgrep-rules/javascript",
+      "/tmp/semgrep-rules-src/semgrep-rules/generic/secrets"
+    ],
+    "setupEnvironment": {
+      "GOPATH": "${SETUP_DIR}/.cache/gopath",
+      "GOMODCACHE": "${SETUP_DIR}/.cache/gomod",
+      "GOCACHE": "${SETUP_DIR}/.cache/gobuild",
+      "npm_config_cache": "${SETUP_DIR}/.cache/npm",
+      "PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD": "1",
+      "CI": "true"
+    }
+  },
+  "environment": {
+    "cpuModel": "Intel(R) Xeon(R) Processor @ 2.10GHz",
+    "cpuCount": 4,
+    "memoryGiB": 15.710090637207031,
+    "os": "Linux 6.18.44-fc-v1607",
+    "versions": {
+      "node": "v22.23.5",
+      "go": "go version go1.27.5 linux/amd64",
+      "react-scripts (A frontend)": "5.0.1",
+      "wrangler": "4.173.1",
+      "workerd": "workerd 2026-12-08",
+      "react-router (B)": "8.5.4"
+    }
+  },
+  "caveats": [
+    "Single machine: the load generator and the server share the same vCPUs, so absolute throughput is lower than on separate hosts; both stacks pay the same cost.",
+    "Local runs only: nothing was deployed. Network latency to users, TLS, CDN caching and production autoscaling are not in these numbers.",
+    "Each stack ran alone (one server at a time) with the same fixture, settings and order of runs.",
+    "A: The frontend is client-rendered, so a user's first view needs the HTML shell, the JS bundle and then an API call; this run measures them separately.",
+    "B: All B numbers come from wrangler dev (workerd + Miniflare local D1) on this machine, not from Cloudflare's network."
+  ],
+  "stacks": [
+    {
+      "id": "A",
+      "name": "Existing: Go hub (SQLite) + CRA frontend",
+      "description": "Go hub app apps/queerglobal serving the Resource API from SQLite; qg-frontend-v2 (Create React App, client-rendered) calls it from the browser."
+    },
+    {
+      "id": "B",
+      "name": "Proposed: React Router on Cloudflare Workers + D1",
+      "description": "qg-application, one Worker serving server-rendered React Router pages and the Resource API (edge library vendor/hub-framework/edge) from D1; measured locally under wrangler dev (workerd)."
+    }
+  ],
+  "measurements": [
+    {
+      "id": "size",
+      "title": "Artifact size",
+      "method": "Each artifact the stack declares is built by its prepare commands, then measured: raw bytes, and the sum of each file compressed with gzip level 9 (Node zlib), which is close to what a server or CDN sends.",
+      "sources": [
+        {
+          "title": "RFC 1952, GZIP file format",
+          "url": "https://www.rfc-editor.org/rfc/rfc1952"
+        }
+      ],
+      "notes": [],
+      "stacks": {
+        "A": {
+          "status": "ok",
+          "metrics": [
+            {
+              "key": "binary.raw",
+              "label": "Server binary (go build, CGO off) (raw)",
+              "unit": "KiB",
+              "value": 20728.974609375
+            },
+            {
+              "key": "binary-stripped.raw",
+              "label": "Server binary, stripped (-ldflags \"-s -w\") (raw)",
+              "unit": "KiB",
+              "value": 13940.15625
+            },
+            {
+              "key": "binary-stripped.gzip",
+              "label": "Server binary, stripped (-ldflags \"-s -w\") (gzip -9)",
+              "unit": "KiB",
+              "value": 5939.0185546875
+            },
+            {
+              "key": "frontend.raw",
+              "label": "Frontend build, shipped files (HTML, JS, CSS) (raw)",
+              "unit": "KiB",
+              "value": 633.2705078125
+            },
+            {
+              "key": "frontend.gzip",
+              "label": "Frontend build, shipped files (HTML, JS, CSS) (gzip -9)",
+              "unit": "KiB",
+              "value": 162.6123046875
+            },
+            {
+              "key": "client-js.raw",
+              "label": "Client JavaScript (raw)",
+              "unit": "KiB",
+              "value": 403.837890625
+            },
+            {
+              "key": "client-js.gzip",
+              "label": "Client JavaScript (gzip -9)",
+              "unit": "KiB",
+              "value": 131.2890625
+            }
+          ],
+          "notes": [],
+          "detail": {
+            "binary": {
+              "rawBytes": 21226470,
+              "gzipBytes": null,
+              "files": 1
+            },
+            "binary-stripped": {
+              "rawBytes": 14274720,
+              "gzipBytes": 6081555,
+              "files": 1
+            },
+            "frontend": {
+              "rawBytes": 648469,
+              "gzipBytes": 166515,
+              "files": 3
+            },
+            "client-js": {
+              "rawBytes": 413530,
+              "gzipBytes": 134440,
+              "files": 1
+            }
+          }
+        },
+        "B": {
+          "status": "ok",
+          "metrics": [
+            {
+              "key": "worker.raw",
+              "label": "Worker bundle (wrangler deploy --dry-run output, all JS) (raw)",
+              "unit": "KiB",
+              "value": 926.3193359375
+            },
+            {
+              "key": "worker.gzip",
+              "label": "Worker bundle (wrangler deploy --dry-run output, all JS) (gzip -9)",
+              "unit": "KiB",
+              "value": 204.548828125
+            },
+            {
+              "key": "frontend.raw",
+              "label": "Client build, shipped files (JS, CSS) (raw)",
+              "unit": "KiB",
+              "value": 371.931640625
+            },
+            {
+              "key": "frontend.gzip",
+              "label": "Client build, shipped files (JS, CSS) (gzip -9)",
+              "unit": "KiB",
+              "value": 119.798828125
+            },
+            {
+              "key": "client-js.raw",
+              "label": "Client JavaScript (raw)",
+              "unit": "KiB",
+              "value": 369.130859375
+            },
+            {
+              "key": "client-js.gzip",
+              "label": "Client JavaScript (gzip -9)",
+              "unit": "KiB",
+              "value": 118.740234375
+            }
+          ],
+          "notes": [
+            "Workers limits: 64 MiB uncompressed bundle; the gzip figure is reference only (Workers limits page)."
+          ],
+          "detail": {
+            "worker": {
+              "rawBytes": 948551,
+              "gzipBytes": 209458,
+              "files": 4
+            },
+            "frontend": {
+              "rawBytes": 380858,
+              "gzipBytes": 122674,
+              "files": 16
+            },
+            "client-js": {
+              "rawBytes": 377990,
+              "gzipBytes": 121590,
+              "files": 15
+            }
+          }
+        }
+      },
+      "durationMs": 2830
+    },
+    {
+      "id": "maintenance-surface",
+      "title": "Maintenance surface",
+      "method": "Code lines (non-blank, non-comment) per category from the stack's source globs, counted with scc when it is installed (else the built-in counter); a file counts once, tests before config before source. Dependencies from go.mod / go list -m all and package.json / package-lock.json. Production parts are what the stack's description declares it needs running.",
+      "sources": [
+        {
+          "title": "scc (Sloc Cloc and Code)",
+          "url": "https://github.com/boyter/scc"
+        },
+        {
+          "title": "go list -m",
+          "url": "https://go.dev/ref/mod#go-list-m"
+        },
+        {
+          "title": "package-lock.json",
+          "url": "https://docs.npmjs.com/cli/configuring-npm/package-lock-json"
+        }
+      ],
+      "notes": [],
+      "stacks": {
+        "A": {
+          "status": "ok",
+          "metrics": [
+            {
+              "key": "loc.source",
+              "label": "Code lines: source (all parts)",
+              "unit": "lines",
+              "value": 6103
+            },
+            {
+              "key": "files.source",
+              "label": "Files: source (all parts)",
+              "unit": "files",
+              "value": 101
+            },
+            {
+              "key": "loc.tests",
+              "label": "Code lines: tests (all parts)",
+              "unit": "lines",
+              "value": 3859
+            },
+            {
+              "key": "files.tests",
+              "label": "Files: tests (all parts)",
+              "unit": "files",
+              "value": 45
+            },
+            {
+              "key": "loc.config",
+              "label": "Code lines: config (all parts)",
+              "unit": "lines",
+              "value": 46
+            },
+            {
+              "key": "files.config",
+              "label": "Files: config (all parts)",
+              "unit": "files",
+              "value": 3
+            },
+            {
+              "key": "root.app (apps/queerglobal).source",
+              "label": "Code lines: app (apps/queerglobal), source",
+              "unit": "lines",
+              "value": 999
+            },
+            {
+              "key": "root.app (apps/queerglobal).tests",
+              "label": "Code lines: app (apps/queerglobal), tests",
+              "unit": "lines",
+              "value": 1190
+            },
+            {
+              "key": "root.hub library (Go packages the app compiles in).source",
+              "label": "Code lines: hub library (Go packages the app compiles in), source",
+              "unit": "lines",
+              "value": 3870
+            },
+            {
+              "key": "root.hub library (Go packages the app compiles in).tests",
+              "label": "Code lines: hub library (Go packages the app compiles in), tests",
+              "unit": "lines",
+              "value": 2025
+            },
+            {
+              "key": "root.frontend feature (qg-frontend-v2 src/features/resources).source",
+              "label": "Code lines: frontend feature (qg-frontend-v2 src/features/resources), source",
+              "unit": "lines",
+              "value": 1234
+            },
+            {
+              "key": "root.frontend feature (qg-frontend-v2 src/features/resources).tests",
+              "label": "Code lines: frontend feature (qg-frontend-v2 src/features/resources), tests",
+              "unit": "lines",
+              "value": 644
+            },
+            {
+              "key": "languages.count",
+              "label": "Programming languages (source + tests)",
+              "unit": "languages",
+              "value": 2
+            },
+            {
+              "key": "languages.list",
+              "label": "Languages by code lines",
+              "unit": "",
+              "value": "Go 8084, TypeScript 1878"
+            },
+            {
+              "key": "deps.hub-framework go.mod.direct",
+              "label": "Direct dependencies: hub-framework go.mod",
+              "unit": "packages",
+              "value": 12
+            },
+            {
+              "key": "deps.hub-framework go.mod.total",
+              "label": "Total resolved dependencies: hub-framework go.mod",
+              "unit": "packages",
+              "value": 123
+            },
+            {
+              "key": "deps.qg-frontend-v2.direct",
+              "label": "Direct dependencies: qg-frontend-v2",
+              "unit": "packages",
+              "value": "41 (12 runtime + 29 dev)"
+            },
+            {
+              "key": "deps.qg-frontend-v2.total",
+              "label": "Total resolved dependencies: qg-frontend-v2",
+              "unit": "packages",
+              "value": 1615
+            },
+            {
+              "key": "deps.direct.sum",
+              "label": "Direct dependencies, all manifests",
+              "unit": "packages",
+              "value": 53
+            },
+            {
+              "key": "deps.total.sum",
+              "label": "Total resolved dependencies, all manifests",
+              "unit": "packages",
+              "value": 1738
+            },
+            {
+              "key": "production.parts",
+              "label": "Running parts in production",
+              "unit": "parts",
+              "value": 3
+            },
+            {
+              "key": "production.list",
+              "label": "Production parts",
+              "unit": "",
+              "value": "Go hub server (process); SQLite database file (datastore); Static host for the CRA build (service)"
+            }
+          ],
+          "notes": [
+            "Line counter: scc 3.7.0",
+            "Go hub server: one long-running process on a host or container that keeps a persistent disk",
+            "SQLite database file: lives on that persistent disk; backups and disk sizing are the operator's job",
+            "Static host for the CRA build: a CDN or static host (Cloudflare Pages in qg-frontend-v2's setup) serving build/"
+          ],
+          "detail": {
+            "counter": "scc 3.7.0",
+            "app (apps/queerglobal).source": [
+              {
+                "file": "/home/user/spike/hub-framework/apps/queerglobal/internal/httpapi/query.go",
+                "language": "Go",
+                "code": 49,
+                "comment": 11,
+                "blank": 5
+              },
+              {
+                "file": "/home/user/spike/hub-framework/apps/queerglobal/internal/config/config.go",
+                "language": "Go",
+                "code": 72,
+                "comment": 8,
+                "blank": 8
+              },
+              {
+                "file": "/home/user/spike/hub-framework/apps/queerglobal/internal/directory/directory.go",
+                "language": "Go",
+                "code": 96,
+                "comment": 26,
+                "blank": 20
+              },
+              {
+                "file": "/home/user/spike/hub-framework/apps/queerglobal/internal/httpapi/view.go",
+                "language": "Go",
+                "code": 48,
+                "comment": 7,
+                "blank": 7
+              },
+              {
+                "file": "/home/user/spike/hub-framework/apps/queerglobal/internal/resource/criteria.go",
+                "language": "Go",
+                "code": 23,
+                "comment": 10,
+                "blank": 10
+              },
+              {
+                "file": "/home/user/spike/hub-framework/apps/queerglobal/internal/httpapi/target.go",
+                "language": "Go",
+                "code": 134,
+                "comment": 19,
+                "blank": 18
+              },
+              {
+                "file": "/home/user/spike/hub-framework/apps/queerglobal/internal/resource/id.go",
+                "language": "Go",
+                "code": 15,
+                "comment": 4,
+                "blank": 6
+              },
+              {
+                "file": "/home/user/spike/hub-framework/apps/queerglobal/internal/resource/errors.go",
+                "language": "Go",
+                "code": 37,
+                "comment": 12,
+                "blank": 10
+              },
+              {
+                "file": "/home/user/spike/hub-framework/apps/queerglobal/internal/resource/kind.go",
+                "language": "Go",
+                "code": 23,
+                "comment": 8,
+                "blank": 7
+              },
+              {
+                "file": "/home/user/spike/hub-framework/apps/queerglobal/internal/resource/repository.go",
+                "language": "Go",
+                "code": 12,
+                "comment": 7,
+                "blank": 3
+              },
+              {
+                "file": "/home/user/spike/hub-framework/apps/queerglobal/internal/app/app.go",
+                "language": "Go",
+                "code": 106,
+                "comment": 16,
+                "blank": 15
+              },
+              {
+                "file": "/home/user/spike/hub-framework/apps/queerglobal/internal/resource/status.go",
+                "language": "Go",
+                "code": 18,
+                "comment": 7,
+                "blank": 6
+              },
+              {
+                "file": "/home/user/spike/hub-framework/apps/queerglobal/internal/resource/resource.go",
+                "language": "Go",
+                "code": 83,
+                "comment": 17,
+                "blank": 16
+              },
+              {
+                "file": "/home/user/spike/hub-framework/apps/queerglobal/internal/resource/submission.go",
+                "language": "Go",
+                "code": 90,
+                "comment": 12,
+                "blank": 12
+              },
+              {
+                "file": "/home/user/spike/hub-framework/apps/queerglobal/internal/store/repository.go",
+                "language": "Go",
+                "code": 144,
+                "comment": 15,
+                "blank": 15
+              },
+              {
+                "file": "/home/user/spike/hub-framework/apps/queerglobal/main.go",
+                "language": "Go",
+                "code": 49,
+                "comment": 2,
+                "blank": 7
+              }
+            ],
+            "app (apps/queerglobal).tests": [
+              {
+                "file": "/home/user/spike/hub-framework/apps/queerglobal/internal/directory/directory_test.go",
+                "language": "Go",
+                "code": 219,
+                "comment": 1,
+                "blank": 43
+              },
+              {
+                "file": "/home/user/spike/hub-framework/apps/queerglobal/internal/httpapi/query_test.go",
+                "language": "Go",
+                "code": 44,
+                "comment": 0,
+                "blank": 6
+              },
+              {
+                "file": "/home/user/spike/hub-framework/apps/queerglobal/e2e/conformance_e2e_test.go",
+                "language": "Go",
+                "code": 133,
+                "comment": 20,
+                "blank": 16
+              },
+              {
+                "file": "/home/user/spike/hub-framework/apps/queerglobal/internal/httpapi/target_test.go",
+                "language": "Go",
+                "code": 170,
+                "comment": 1,
+                "blank": 25
+              },
+              {
+                "file": "/home/user/spike/hub-framework/apps/queerglobal/internal/resource/resource_test.go",
+                "language": "Go",
+                "code": 158,
+                "comment": 0,
+                "blank": 24
+              },
+              {
+                "file": "/home/user/spike/hub-framework/apps/queerglobal/internal/config/config_test.go",
+                "language": "Go",
+                "code": 50,
+                "comment": 0,
+                "blank": 7
+              },
+              {
+                "file": "/home/user/spike/hub-framework/apps/queerglobal/internal/app/app_test.go",
+                "language": "Go",
+                "code": 279,
+                "comment": 4,
+                "blank": 45
+              },
+              {
+                "file": "/home/user/spike/hub-framework/apps/queerglobal/internal/store/repository_test.go",
+                "language": "Go",
+                "code": 137,
+                "comment": 0,
+                "blank": 24
+              }
+            ],
+            "app (apps/queerglobal).config": [
+              {
+                "file": "/home/user/spike/hub-framework/apps/queerglobal/hubconfig/hub.yaml",
+                "language": "YAML",
+                "code": 5,
+                "comment": 0,
+                "blank": 0
+              },
+              {
+                "file": "/home/user/spike/hub-framework/apps/queerglobal/hubconfig/aggregates/resource.yaml",
+                "language": "YAML",
+                "code": 33,
+                "comment": 1,
+                "blank": 0
+              },
+              {
+                "file": "/home/user/spike/hub-framework/apps/queerglobal/hubconfig/schemas/schemas.yaml",
+                "language": "YAML",
+                "code": 8,
+                "comment": 1,
+                "blank": 0
+              }
+            ],
+            "hub library (Go packages the app compiles in).source": [
+              {
+                "file": "/home/user/spike/hub-framework/adapter/config/model/tasks.go",
+                "language": "Go",
+                "code": 15,
+                "comment": 0,
+                "blank": 4
+              },
+              {
+                "file": "/home/user/spike/hub-framework/adapter/config/model/hub.go",
+                "language": "Go",
+                "code": 25,
+                "comment": 0,
+                "blank": 6
+              },
+              {
+                "file": "/home/user/spike/hub-framework/adapter/config/model/schemas.go",
+                "language": "Go",
+                "code": 23,
+                "comment": 0,
+                "blank": 6
+              },
+              {
+                "file": "/home/user/spike/hub-framework/adapter/handler/middleware/body_limit.go",
+                "language": "Go",
+                "code": 18,
+                "comment": 4,
+                "blank": 2
+              },
+              {
+                "file": "/home/user/spike/hub-framework/adapter/config/model/aggregates.go",
+                "language": "Go",
+                "code": 51,
+                "comment": 3,
+                "blank": 9
+              },
+              {
+                "file": "/home/user/spike/hub-framework/adapter/config/yaml/configurer.go",
+                "language": "Go",
+                "code": 251,
+                "comment": 4,
+                "blank": 66
+              },
+              {
+                "file": "/home/user/spike/hub-framework/adapter/handler/requesthandler/handler.go",
+                "language": "Go",
+                "code": 87,
+                "comment": 14,
+                "blank": 18
+              },
+              {
+                "file": "/home/user/spike/hub-framework/adapter/handler/middleware/cors.go",
+                "language": "Go",
+                "code": 85,
+                "comment": 15,
+                "blank": 6
+              },
+              {
+                "file": "/home/user/spike/hub-framework/adapter/repository/document/document.go",
+                "language": "Go",
+                "code": 59,
+                "comment": 25,
+                "blank": 10
+              },
+              {
+                "file": "/home/user/spike/hub-framework/adapter/repository/document/sqlitestore/store.go",
+                "language": "Go",
+                "code": 71,
+                "comment": 16,
+                "blank": 9
+              },
+              {
+                "file": "/home/user/spike/hub-framework/adapter/repository/document/sqlitestore/collection.go",
+                "language": "Go",
+                "code": 132,
+                "comment": 11,
+                "blank": 17
+              },
+              {
+                "file": "/home/user/spike/hub-framework/api/hub.go",
+                "language": "Go",
+                "code": 12,
+                "comment": 0,
+                "blank": 3
+              },
+              {
+                "file": "/home/user/spike/hub-framework/api/logging.go",
+                "language": "Go",
+                "code": 25,
+                "comment": 4,
+                "blank": 5
+              },
+              {
+                "file": "/home/user/spike/hub-framework/api/application.go",
+                "language": "Go",
+                "code": 202,
+                "comment": 47,
+                "blank": 49
+              },
+              {
+                "file": "/home/user/spike/hub-framework/api/target_registration.go",
+                "language": "Go",
+                "code": 32,
+                "comment": 7,
+                "blank": 10
+              },
+              {
+                "file": "/home/user/spike/hub-framework/api/target_adapter.go",
+                "language": "Go",
+                "code": 22,
+                "comment": 7,
+                "blank": 9
+              },
+              {
+                "file": "/home/user/spike/hub-framework/api/task_adapter.go",
+                "language": "Go",
+                "code": 26,
+                "comment": 8,
+                "blank": 10
+              },
+              {
+                "file": "/home/user/spike/hub-framework/core/entity/aggregate.go",
+                "language": "Go",
+                "code": 14,
+                "comment": 0,
+                "blank": 2
+              },
+              {
+                "file": "/home/user/spike/hub-framework/api/task_registration.go",
+                "language": "Go",
+                "code": 31,
+                "comment": 5,
+                "blank": 11
+              },
+              {
+                "file": "/home/user/spike/hub-framework/core/entity/attributes.go",
+                "language": "Go",
+                "code": 16,
+                "comment": 11,
+                "blank": 4
+              },
+              {
+                "file": "/home/user/spike/hub-framework/core/entity/conditional_task.go",
+                "language": "Go",
+                "code": 71,
+                "comment": 11,
+                "blank": 12
+              },
+              {
+                "file": "/home/user/spike/hub-framework/api/request.go",
+                "language": "Go",
+                "code": 6,
+                "comment": 0,
+                "blank": 3
+              },
+              {
+                "file": "/home/user/spike/hub-framework/core/entity/error/error.go",
+                "language": "Go",
+                "code": 16,
+                "comment": 0,
+                "blank": 11
+              },
+              {
+                "file": "/home/user/spike/hub-framework/core/entity/echorouter.go",
+                "language": "Go",
+                "code": 15,
+                "comment": 3,
+                "blank": 2
+              },
+              {
+                "file": "/home/user/spike/hub-framework/core/entity/httpmethods.go",
+                "language": "Go",
+                "code": 28,
+                "comment": 2,
+                "blank": 6
+              },
+              {
+                "file": "/home/user/spike/hub-framework/core/entity/configurable.go",
+                "language": "Go",
+                "code": 5,
+                "comment": 0,
+                "blank": 1
+              },
+              {
+                "file": "/home/user/spike/hub-framework/api/server.go",
+                "language": "Go",
+                "code": 10,
+                "comment": 6,
+                "blank": 5
+              },
+              {
+                "file": "/home/user/spike/hub-framework/core/entity/hub.go",
+                "language": "Go",
+                "code": 131,
+                "comment": 66,
+                "blank": 26
+              },
+              {
+                "file": "/home/user/spike/hub-framework/core/entity/response_error.go",
+                "language": "Go",
+                "code": 80,
+                "comment": 16,
+                "blank": 11
+              },
+              {
+                "file": "/home/user/spike/hub-framework/core/entity/response.go",
+                "language": "Go",
+                "code": 158,
+                "comment": 30,
+                "blank": 34
+              },
+              {
+                "file": "/home/user/spike/hub-framework/core/entity/request.go",
+                "language": "Go",
+                "code": 345,
+                "comment": 30,
+                "blank": 83
+              },
+              {
+                "file": "/home/user/spike/hub-framework/core/entity/target_registration.go",
+                "language": "Go",
+                "code": 45,
+                "comment": 19,
+                "blank": 17
+              },
+              {
+                "file": "/home/user/spike/hub-framework/core/entity/task.go",
+                "language": "Go",
+                "code": 6,
+                "comment": 4,
+                "blank": 2
+              },
+              {
+                "file": "/home/user/spike/hub-framework/core/entity/task_registration.go",
+                "language": "Go",
+                "code": 45,
+                "comment": 19,
+                "blank": 18
+              },
+              {
+                "file": "/home/user/spike/hub-framework/core/entity/schema_registration.go",
+                "language": "Go",
+                "code": 33,
+                "comment": 0,
+                "blank": 6
+              },
+              {
+                "file": "/home/user/spike/hub-framework/core/entity/service.go",
+                "language": "Go",
+                "code": 90,
+                "comment": 35,
+                "blank": 21
+              },
+              {
+                "file": "/home/user/spike/hub-framework/core/entity/workflow.go",
+                "language": "Go",
+                "code": 66,
+                "comment": 6,
+                "blank": 18
+              },
+              {
+                "file": "/home/user/spike/hub-framework/core/entity/target.go",
+                "language": "Go",
+                "code": 30,
+                "comment": 5,
+                "blank": 5
+              },
+              {
+                "file": "/home/user/spike/hub-framework/core/entity/workflow_step.go",
+                "language": "Go",
+                "code": 30,
+                "comment": 11,
+                "blank": 8
+              },
+              {
+                "file": "/home/user/spike/hub-framework/core/pathpattern/pattern.go",
+                "language": "Go",
+                "code": 82,
+                "comment": 14,
+                "blank": 9
+              },
+              {
+                "file": "/home/user/spike/hub-framework/service/logging/logger.go",
+                "language": "Go",
+                "code": 20,
+                "comment": 2,
+                "blank": 5
+              },
+              {
+                "file": "/home/user/spike/hub-framework/core/security/principal.go",
+                "language": "Go",
+                "code": 46,
+                "comment": 14,
+                "blank": 10
+              },
+              {
+                "file": "/home/user/spike/hub-framework/service/remoteforward/errors.go",
+                "language": "Go",
+                "code": 24,
+                "comment": 4,
+                "blank": 6
+              },
+              {
+                "file": "/home/user/spike/hub-framework/service/remoteforward/config_numbers.go",
+                "language": "Go",
+                "code": 35,
+                "comment": 2,
+                "blank": 3
+              },
+              {
+                "file": "/home/user/spike/hub-framework/service/remoteforward/forward_headers.go",
+                "language": "Go",
+                "code": 27,
+                "comment": 4,
+                "blank": 4
+              },
+              {
+                "file": "/home/user/spike/hub-framework/service/remoteforward/logging.go",
+                "language": "Go",
+                "code": 8,
+                "comment": 1,
+                "blank": 3
+              },
+              {
+                "file": "/home/user/spike/hub-framework/service/remoteforward/forward_payload.go",
+                "language": "Go",
+                "code": 34,
+                "comment": 2,
+                "blank": 7
+              },
+              {
+                "file": "/home/user/spike/hub-framework/service/remoteforward/path.go",
+                "language": "Go",
+                "code": 14,
+                "comment": 1,
+                "blank": 2
+              },
+              {
+                "file": "/home/user/spike/hub-framework/service/remoteforward/options.go",
+                "language": "Go",
+                "code": 57,
+                "comment": 6,
+                "blank": 9
+              },
+              {
+                "file": "/home/user/spike/hub-framework/service/remoteforward/reporting.go",
+                "language": "Go",
+                "code": 99,
+                "comment": 9,
+                "blank": 18
+              },
+              {
+                "file": "/home/user/spike/hub-framework/service/remoteforward/response.go",
+                "language": "Go",
+                "code": 127,
+                "comment": 2,
+                "blank": 22
+              },
+              {
+                "file": "/home/user/spike/hub-framework/service/target/noop.go",
+                "language": "Go",
+                "code": 23,
+                "comment": 4,
+                "blank": 5
+              },
+              {
+                "file": "/home/user/spike/hub-framework/service/remoteforward/url.go",
+                "language": "Go",
+                "code": 64,
+                "comment": 4,
+                "blank": 6
+              },
+              {
+                "file": "/home/user/spike/hub-framework/service/target/route/errors.go",
+                "language": "Go",
+                "code": 42,
+                "comment": 13,
+                "blank": 8
+              },
+              {
+                "file": "/home/user/spike/hub-framework/service/task/builtin/config.go",
+                "language": "Go",
+                "code": 24,
+                "comment": 2,
+                "blank": 3
+              },
+              {
+                "file": "/home/user/spike/hub-framework/service/target/route/router.go",
+                "language": "Go",
+                "code": 73,
+                "comment": 15,
+                "blank": 9
+              },
+              {
+                "file": "/home/user/spike/hub-framework/service/task/builtin/bearer_token_auth.go",
+                "language": "Go",
+                "code": 89,
+                "comment": 27,
+                "blank": 11
+              },
+              {
+                "file": "/home/user/spike/hub-framework/service/task/builtin/request_json_validator.go",
+                "language": "Go",
+                "code": 14,
+                "comment": 0,
+                "blank": 4
+              },
+              {
+                "file": "/home/user/spike/hub-framework/service/task/builtin/json_schema_validator.go",
+                "language": "Go",
+                "code": 119,
+                "comment": 24,
+                "blank": 13
+              },
+              {
+                "file": "/home/user/spike/hub-framework/service/task/builtin/request_logger.go",
+                "language": "Go",
+                "code": 65,
+                "comment": 2,
+                "blank": 15
+              },
+              {
+                "file": "/home/user/spike/hub-framework/service/task/builtin/logwriter_task.go",
+                "language": "Go",
+                "code": 103,
+                "comment": 3,
+                "blank": 25
+              },
+              {
+                "file": "/home/user/spike/hub-framework/util/exponential_backoff.go",
+                "language": "Go",
+                "code": 48,
+                "comment": 1,
+                "blank": 12
+              },
+              {
+                "file": "/home/user/spike/hub-framework/util/retry_errors.go",
+                "language": "Go",
+                "code": 3,
+                "comment": 2,
+                "blank": 2
+              },
+              {
+                "file": "/home/user/spike/hub-framework/service/task/builtin/validate_jwt.go",
+                "language": "Go",
+                "code": 1,
+                "comment": 0,
+                "blank": 0
+              },
+              {
+                "file": "/home/user/spike/hub-framework/service/task/builtin/response_logger.go",
+                "language": "Go",
+                "code": 57,
+                "comment": 1,
+                "blank": 13
+              },
+              {
+                "file": "/home/user/spike/hub-framework/service/task/remote/remote_http_service.go",
+                "language": "Go",
+                "code": 165,
+                "comment": 0,
+                "blank": 26
+              }
+            ],
+            "hub library (Go packages the app compiles in).tests": [
+              {
+                "file": "/home/user/spike/hub-framework/adapter/handler/requesthandler/handler_test.go",
+                "language": "Go",
+                "code": 85,
+                "comment": 2,
+                "blank": 22
+              },
+              {
+                "file": "/home/user/spike/hub-framework/adapter/config/yaml/configurer_conditions_test.go",
+                "language": "Go",
+                "code": 111,
+                "comment": 3,
+                "blank": 9
+              },
+              {
+                "file": "/home/user/spike/hub-framework/adapter/repository/document/document_test.go",
+                "language": "Go",
+                "code": 18,
+                "comment": 0,
+                "blank": 4
+              },
+              {
+                "file": "/home/user/spike/hub-framework/adapter/config/yaml/configurer_test.go",
+                "language": "Go",
+                "code": 229,
+                "comment": 20,
+                "blank": 40
+              },
+              {
+                "file": "/home/user/spike/hub-framework/core/entity/conditional_task_test.go",
+                "language": "Go",
+                "code": 41,
+                "comment": 0,
+                "blank": 10
+              },
+              {
+                "file": "/home/user/spike/hub-framework/adapter/handler/middleware/middleware_test.go",
+                "language": "Go",
+                "code": 88,
+                "comment": 0,
+                "blank": 24
+              },
+              {
+                "file": "/home/user/spike/hub-framework/core/entity/service_test.go",
+                "language": "Go",
+                "code": 106,
+                "comment": 4,
+                "blank": 25
+              },
+              {
+                "file": "/home/user/spike/hub-framework/core/entity/response_error_test.go",
+                "language": "Go",
+                "code": 96,
+                "comment": 0,
+                "blank": 23
+              },
+              {
+                "file": "/home/user/spike/hub-framework/adapter/repository/document/sqlitestore/store_test.go",
+                "language": "Go",
+                "code": 205,
+                "comment": 0,
+                "blank": 36
+              },
+              {
+                "file": "/home/user/spike/hub-framework/core/security/principal_test.go",
+                "language": "Go",
+                "code": 30,
+                "comment": 1,
+                "blank": 8
+              },
+              {
+                "file": "/home/user/spike/hub-framework/service/logging/logger_test.go",
+                "language": "Go",
+                "code": 12,
+                "comment": 0,
+                "blank": 3
+              },
+              {
+                "file": "/home/user/spike/hub-framework/core/pathpattern/pattern_test.go",
+                "language": "Go",
+                "code": 42,
+                "comment": 0,
+                "blank": 10
+              },
+              {
+                "file": "/home/user/spike/hub-framework/service/remoteforward/config_numbers_test.go",
+                "language": "Go",
+                "code": 22,
+                "comment": 0,
+                "blank": 6
+              },
+              {
+                "file": "/home/user/spike/hub-framework/service/remoteforward/forward_headers_test.go",
+                "language": "Go",
+                "code": 34,
+                "comment": 0,
+                "blank": 5
+              },
+              {
+                "file": "/home/user/spike/hub-framework/service/remoteforward/forward_integration_test.go",
+                "language": "Go",
+                "code": 63,
+                "comment": 1,
+                "blank": 9
+              },
+              {
+                "file": "/home/user/spike/hub-framework/core/entity/workflow_test.go",
+                "language": "Go",
+                "code": 99,
+                "comment": 2,
+                "blank": 22
+              },
+              {
+                "file": "/home/user/spike/hub-framework/service/remoteforward/forward_payload_test.go",
+                "language": "Go",
+                "code": 40,
+                "comment": 0,
+                "blank": 6
+              },
+              {
+                "file": "/home/user/spike/hub-framework/service/remoteforward/path_test.go",
+                "language": "Go",
+                "code": 12,
+                "comment": 0,
+                "blank": 3
+              },
+              {
+                "file": "/home/user/spike/hub-framework/service/remoteforward/options_test.go",
+                "language": "Go",
+                "code": 23,
+                "comment": 0,
+                "blank": 5
+              },
+              {
+                "file": "/home/user/spike/hub-framework/service/remoteforward/response_test.go",
+                "language": "Go",
+                "code": 75,
+                "comment": 0,
+                "blank": 14
+              },
+              {
+                "file": "/home/user/spike/hub-framework/service/remoteforward/reporting_test.go",
+                "language": "Go",
+                "code": 77,
+                "comment": 0,
+                "blank": 22
+              },
+              {
+                "file": "/home/user/spike/hub-framework/service/remoteforward/url_test.go",
+                "language": "Go",
+                "code": 63,
+                "comment": 0,
+                "blank": 8
+              },
+              {
+                "file": "/home/user/spike/hub-framework/service/task/builtin/bearer_token_auth_test.go",
+                "language": "Go",
+                "code": 78,
+                "comment": 0,
+                "blank": 15
+              },
+              {
+                "file": "/home/user/spike/hub-framework/service/target/route/router_test.go",
+                "language": "Go",
+                "code": 92,
+                "comment": 0,
+                "blank": 22
+              },
+              {
+                "file": "/home/user/spike/hub-framework/service/task/builtin/json_schema_validator_test.go",
+                "language": "Go",
+                "code": 96,
+                "comment": 2,
+                "blank": 9
+              },
+              {
+                "file": "/home/user/spike/hub-framework/util/exponential_backoff_test.go",
+                "language": "Go",
+                "code": 32,
+                "comment": 0,
+                "blank": 5
+              },
+              {
+                "file": "/home/user/spike/hub-framework/service/task/remote/remote_http_service_test.go",
+                "language": "Go",
+                "code": 156,
+                "comment": 0,
+                "blank": 23
+              }
+            ],
+            "hub library (Go packages the app compiles in).config": [],
+            "frontend feature (qg-frontend-v2 src/features/resources).source": [
+              {
+                "file": "/home/user/spike/qg-frontend-v2/src/features/resources/api/hubConfig.ts",
+                "language": "TypeScript",
+                "code": 7,
+                "comment": 7,
+                "blank": 2
+              },
+              {
+                "file": "/home/user/spike/qg-frontend-v2/src/features/resources/api/resourceApiClient.ts",
+                "language": "TypeScript",
+                "code": 70,
+                "comment": 7,
+                "blank": 12
+              },
+              {
+                "file": "/home/user/spike/qg-frontend-v2/src/features/resources/ResourceRoutes.tsx",
+                "language": "TypeScript",
+                "code": 16,
+                "comment": 5,
+                "blank": 2
+              },
+              {
+                "file": "/home/user/spike/qg-frontend-v2/src/features/resources/domain/resource.ts",
+                "language": "TypeScript",
+                "code": 25,
+                "comment": 6,
+                "blank": 6
+              },
+              {
+                "file": "/home/user/spike/qg-frontend-v2/src/features/resources/domain/resourceKind.ts",
+                "language": "TypeScript",
+                "code": 22,
+                "comment": 6,
+                "blank": 4
+              },
+              {
+                "file": "/home/user/spike/qg-frontend-v2/src/features/resources/api/hubApiError.ts",
+                "language": "TypeScript",
+                "code": 51,
+                "comment": 10,
+                "blank": 10
+              },
+              {
+                "file": "/home/user/spike/qg-frontend-v2/src/features/resources/index.ts",
+                "language": "TypeScript",
+                "code": 8,
+                "comment": 0,
+                "blank": 0
+              },
+              {
+                "file": "/home/user/spike/qg-frontend-v2/src/features/resources/ResourceServices.tsx",
+                "language": "TypeScript",
+                "code": 52,
+                "comment": 10,
+                "blank": 12
+              },
+              {
+                "file": "/home/user/spike/qg-frontend-v2/src/features/resources/domain/submissionValidator.ts",
+                "language": "TypeScript",
+                "code": 76,
+                "comment": 17,
+                "blank": 16
+              },
+              {
+                "file": "/home/user/spike/qg-frontend-v2/src/features/resources/auth/adminTokenStore.ts",
+                "language": "TypeScript",
+                "code": 56,
+                "comment": 13,
+                "blank": 12
+              },
+              {
+                "file": "/home/user/spike/qg-frontend-v2/src/features/resources/screens/ResourceSummary.tsx",
+                "language": "TypeScript",
+                "code": 33,
+                "comment": 2,
+                "blank": 5
+              },
+              {
+                "file": "/home/user/spike/qg-frontend-v2/src/features/resources/screens/AdminQueuePage.tsx",
+                "language": "TypeScript",
+                "code": 190,
+                "comment": 9,
+                "blank": 17
+              },
+              {
+                "file": "/home/user/spike/qg-frontend-v2/src/features/resources/screens/errorMessage.ts",
+                "language": "TypeScript",
+                "code": 11,
+                "comment": 1,
+                "blank": 1
+              },
+              {
+                "file": "/home/user/spike/qg-frontend-v2/src/features/resources/screens/routes.ts",
+                "language": "TypeScript",
+                "code": 7,
+                "comment": 1,
+                "blank": 0
+              },
+              {
+                "file": "/home/user/spike/qg-frontend-v2/src/features/resources/screens/styles.css.ts",
+                "language": "TypeScript",
+                "code": 156,
+                "comment": 1,
+                "blank": 14
+              },
+              {
+                "file": "/home/user/spike/qg-frontend-v2/src/features/resources/useAsync.ts",
+                "language": "TypeScript",
+                "code": 37,
+                "comment": 8,
+                "blank": 7
+              },
+              {
+                "file": "/home/user/spike/qg-frontend-v2/src/features/resources/screens/SubmitResourcePage.tsx",
+                "language": "TypeScript",
+                "code": 219,
+                "comment": 8,
+                "blank": 20
+              },
+              {
+                "file": "/home/user/spike/qg-frontend-v2/src/features/resources/screens/ResourceListPage.tsx",
+                "language": "TypeScript",
+                "code": 112,
+                "comment": 3,
+                "blank": 14
+              },
+              {
+                "file": "/home/user/spike/qg-frontend-v2/src/features/resources/screens/ResourceDetailPage.tsx",
+                "language": "TypeScript",
+                "code": 86,
+                "comment": 4,
+                "blank": 6
+              }
+            ],
+            "frontend feature (qg-frontend-v2 src/features/resources).tests": [
+              {
+                "file": "/home/user/spike/qg-frontend-v2/src/features/resources/domain/submissionValidator.test.ts",
+                "language": "TypeScript",
+                "code": 52,
+                "comment": 0,
+                "blank": 6
+              },
+              {
+                "file": "/home/user/spike/qg-frontend-v2/src/features/resources/App.resources.test.tsx",
+                "language": "TypeScript",
+                "code": 34,
+                "comment": 5,
+                "blank": 7
+              },
+              {
+                "file": "/home/user/spike/qg-frontend-v2/src/features/resources/screens/AdminQueuePage.test.tsx",
+                "language": "TypeScript",
+                "code": 104,
+                "comment": 0,
+                "blank": 20
+              },
+              {
+                "file": "/home/user/spike/qg-frontend-v2/src/features/resources/auth/adminTokenStore.test.ts",
+                "language": "TypeScript",
+                "code": 49,
+                "comment": 0,
+                "blank": 5
+              },
+              {
+                "file": "/home/user/spike/qg-frontend-v2/src/features/resources/api/resourceApiClient.test.ts",
+                "language": "TypeScript",
+                "code": 87,
+                "comment": 0,
+                "blank": 16
+              },
+              {
+                "file": "/home/user/spike/qg-frontend-v2/src/features/resources/screens/ResourceDetailPage.test.tsx",
+                "language": "TypeScript",
+                "code": 48,
+                "comment": 0,
+                "blank": 7
+              },
+              {
+                "file": "/home/user/spike/qg-frontend-v2/src/features/resources/screens/ResourceListPage.test.tsx",
+                "language": "TypeScript",
+                "code": 74,
+                "comment": 0,
+                "blank": 10
+              },
+              {
+                "file": "/home/user/spike/qg-frontend-v2/src/features/resources/screens/SubmitResourcePage.test.tsx",
+                "language": "TypeScript",
+                "code": 76,
+                "comment": 0,
+                "blank": 13
+              },
+              {
+                "file": "/home/user/spike/qg-frontend-v2/src/features/resources/testing/fakeHub.ts",
+                "language": "TypeScript",
+                "code": 69,
+                "comment": 9,
+                "blank": 14
+              },
+              {
+                "file": "/home/user/spike/qg-frontend-v2/src/features/resources/testing/renderWithResources.tsx",
+                "language": "TypeScript",
+                "code": 51,
+                "comment": 5,
+                "blank": 5
+              }
+            ],
+            "frontend feature (qg-frontend-v2 src/features/resources).config": [],
+            "dependencies": [
+              {
+                "label": "hub-framework go.mod",
+                "kind": "go-module",
+                "direct": 12,
+                "directRuntime": 12,
+                "total": 123
+              },
+              {
+                "label": "qg-frontend-v2",
+                "kind": "npm",
+                "direct": 41,
+                "directRuntime": 12,
+                "total": 1615
+              }
+            ]
+          }
+        },
+        "B": {
+          "status": "ok",
+          "metrics": [
+            {
+              "key": "loc.source",
+              "label": "Code lines: source (all parts)",
+              "unit": "lines",
+              "value": 3217
+            },
+            {
+              "key": "files.source",
+              "label": "Files: source (all parts)",
+              "unit": "files",
+              "value": 83
+            },
+            {
+              "key": "loc.tests",
+              "label": "Code lines: tests (all parts)",
+              "unit": "lines",
+              "value": 2046
+            },
+            {
+              "key": "files.tests",
+              "label": "Files: tests (all parts)",
+              "unit": "files",
+              "value": 38
+            },
+            {
+              "key": "loc.config",
+              "label": "Code lines: config (all parts)",
+              "unit": "lines",
+              "value": 284
+            },
+            {
+              "key": "files.config",
+              "label": "Files: config (all parts)",
+              "unit": "files",
+              "value": 13
+            },
+            {
+              "key": "root.app (qg-application).source",
+              "label": "Code lines: app (qg-application), source",
+              "unit": "lines",
+              "value": 1440
+            },
+            {
+              "key": "root.app (qg-application).tests",
+              "label": "Code lines: app (qg-application), tests",
+              "unit": "lines",
+              "value": 983
+            },
+            {
+              "key": "root.edge library (hub-framework/edge).source",
+              "label": "Code lines: edge library (hub-framework/edge), source",
+              "unit": "lines",
+              "value": 1777
+            },
+            {
+              "key": "root.edge library (hub-framework/edge).tests",
+              "label": "Code lines: edge library (hub-framework/edge), tests",
+              "unit": "lines",
+              "value": 1063
+            },
+            {
+              "key": "languages.count",
+              "label": "Programming languages (source + tests)",
+              "unit": "languages",
+              "value": 4
+            },
+            {
+              "key": "languages.list",
+              "label": "Languages by code lines",
+              "unit": "",
+              "value": "TypeScript 5176, CSS 58, TypeScript Typings 16, SQL 13"
+            },
+            {
+              "key": "deps.qg-application.direct",
+              "label": "Direct dependencies: qg-application",
+              "unit": "packages",
+              "value": "19 (5 runtime + 14 dev)"
+            },
+            {
+              "key": "deps.qg-application.total",
+              "label": "Total resolved dependencies: qg-application",
+              "unit": "packages",
+              "value": 311
+            },
+            {
+              "key": "deps.hub-framework/edge.direct",
+              "label": "Direct dependencies: hub-framework/edge",
+              "unit": "packages",
+              "value": "8 (2 runtime + 6 dev)"
+            },
+            {
+              "key": "deps.hub-framework/edge.total",
+              "label": "Total resolved dependencies: hub-framework/edge",
+              "unit": "packages",
+              "value": 173
+            },
+            {
+              "key": "deps.direct.sum",
+              "label": "Direct dependencies, all manifests",
+              "unit": "packages",
+              "value": 27
+            },
+            {
+              "key": "deps.total.sum",
+              "label": "Total resolved dependencies, all manifests",
+              "unit": "packages",
+              "value": 484
+            },
+            {
+              "key": "production.parts",
+              "label": "Running parts in production",
+              "unit": "parts",
+              "value": 2
+            },
+            {
+              "key": "production.list",
+              "label": "Production parts",
+              "unit": "",
+              "value": "Cloudflare Worker (UI + API, static assets) (service); D1 database (datastore)"
+            }
+          ],
+          "notes": [
+            "Line counter: scc 3.7.0",
+            "Cloudflare Worker (UI + API, static assets): one deployment; Cloudflare runs it on demand in its network, no host or disk to manage",
+            "D1 database: managed SQLite-based database bound to the Worker; backups via D1 Time Travel"
+          ],
+          "detail": {
+            "counter": "scc 3.7.0",
+            "app (qg-application).source": [
+              {
+                "file": "/home/user/spike/qg-application/app/components/external-link.tsx",
+                "language": "TypeScript",
+                "code": 7,
+                "comment": 5,
+                "blank": 0
+              },
+              {
+                "file": "/home/user/spike/qg-application/app/domain/date-label.ts",
+                "language": "TypeScript",
+                "code": 7,
+                "comment": 5,
+                "blank": 1
+              },
+              {
+                "file": "/home/user/spike/qg-application/app/domain/local-path.ts",
+                "language": "TypeScript",
+                "code": 8,
+                "comment": 5,
+                "blank": 1
+              },
+              {
+                "file": "/home/user/spike/qg-application/app/domain/page-error.ts",
+                "language": "TypeScript",
+                "code": 4,
+                "comment": 1,
+                "blank": 0
+              },
+              {
+                "file": "/home/user/spike/qg-application/app/domain/resource-form.ts",
+                "language": "TypeScript",
+                "code": 103,
+                "comment": 23,
+                "blank": 12
+              },
+              {
+                "file": "/home/user/spike/qg-application/app/domain/resource-schema.ts",
+                "language": "TypeScript",
+                "code": 21,
+                "comment": 8,
+                "blank": 5
+              },
+              {
+                "file": "/home/user/spike/qg-application/app/domain/resource-kind.ts",
+                "language": "TypeScript",
+                "code": 34,
+                "comment": 8,
+                "blank": 7
+              },
+              {
+                "file": "/home/user/spike/qg-application/app/components/resource-card.tsx",
+                "language": "TypeScript",
+                "code": 21,
+                "comment": 1,
+                "blank": 1
+              },
+              {
+                "file": "/home/user/spike/qg-application/app/components/form-field.tsx",
+                "language": "TypeScript",
+                "code": 56,
+                "comment": 5,
+                "blank": 1
+              },
+              {
+                "file": "/home/user/spike/qg-application/app/entry.server.tsx",
+                "language": "TypeScript",
+                "code": 34,
+                "comment": 1,
+                "blank": 6
+              },
+              {
+                "file": "/home/user/spike/qg-application/app/routes.ts",
+                "language": "TypeScript",
+                "code": 10,
+                "comment": 4,
+                "blank": 1
+              },
+              {
+                "file": "/home/user/spike/qg-application/app/domain/resource.ts",
+                "language": "TypeScript",
+                "code": 57,
+                "comment": 10,
+                "blank": 10
+              },
+              {
+                "file": "/home/user/spike/qg-application/app/routes/admin-login.tsx",
+                "language": "TypeScript",
+                "code": 57,
+                "comment": 2,
+                "blank": 4
+              },
+              {
+                "file": "/home/user/spike/qg-application/app/root.tsx",
+                "language": "TypeScript",
+                "code": 82,
+                "comment": 2,
+                "blank": 5
+              },
+              {
+                "file": "/home/user/spike/qg-application/app/routes/admin-logout.tsx",
+                "language": "TypeScript",
+                "code": 13,
+                "comment": 2,
+                "blank": 2
+              },
+              {
+                "file": "/home/user/spike/qg-application/app/routes/resource-detail.tsx",
+                "language": "TypeScript",
+                "code": 63,
+                "comment": 1,
+                "blank": 3
+              },
+              {
+                "file": "/home/user/spike/qg-application/app/routes/admin-queue.tsx",
+                "language": "TypeScript",
+                "code": 124,
+                "comment": 2,
+                "blank": 5
+              },
+              {
+                "file": "/home/user/spike/qg-application/app/routes/submit-thanks.tsx",
+                "language": "TypeScript",
+                "code": 15,
+                "comment": 0,
+                "blank": 2
+              },
+              {
+                "file": "/home/user/spike/qg-application/app/routes/directory.tsx",
+                "language": "TypeScript",
+                "code": 70,
+                "comment": 1,
+                "blank": 3
+              },
+              {
+                "file": "/home/user/spike/qg-application/app/server/application-context.server.ts",
+                "language": "TypeScript",
+                "code": 6,
+                "comment": 2,
+                "blank": 2
+              },
+              {
+                "file": "/home/user/spike/qg-application/app/routes/submit.tsx",
+                "language": "TypeScript",
+                "code": 60,
+                "comment": 5,
+                "blank": 5
+              },
+              {
+                "file": "/home/user/spike/qg-application/app/server/admin-gate.server.ts",
+                "language": "TypeScript",
+                "code": 74,
+                "comment": 34,
+                "blank": 14
+              },
+              {
+                "file": "/home/user/spike/qg-application/app/server/application.server.ts",
+                "language": "TypeScript",
+                "code": 70,
+                "comment": 12,
+                "blank": 5
+              },
+              {
+                "file": "/home/user/spike/qg-application/app/server/errors.server.ts",
+                "language": "TypeScript",
+                "code": 13,
+                "comment": 6,
+                "blank": 4
+              },
+              {
+                "file": "/home/user/spike/qg-application/app/server/same-origin-guard.server.ts",
+                "language": "TypeScript",
+                "code": 12,
+                "comment": 11,
+                "blank": 2
+              },
+              {
+                "file": "/home/user/spike/qg-application/app/server/security-headers.server.ts",
+                "language": "TypeScript",
+                "code": 32,
+                "comment": 10,
+                "blank": 3
+              },
+              {
+                "file": "/home/user/spike/qg-application/app/server/decision.server.ts",
+                "language": "TypeScript",
+                "code": 14,
+                "comment": 8,
+                "blank": 2
+              },
+              {
+                "file": "/home/user/spike/qg-application/app/server/page-error-translator.server.ts",
+                "language": "TypeScript",
+                "code": 58,
+                "comment": 15,
+                "blank": 10
+              },
+              {
+                "file": "/home/user/spike/qg-application/app/server/resource-directory.server.ts",
+                "language": "TypeScript",
+                "code": 33,
+                "comment": 31,
+                "blank": 9
+              },
+              {
+                "file": "/home/user/spike/qg-application/scripts/lib/seed-sql-writer.ts",
+                "language": "TypeScript",
+                "code": 48,
+                "comment": 10,
+                "blank": 5
+              },
+              {
+                "file": "/home/user/spike/qg-application/workers/app.ts",
+                "language": "TypeScript",
+                "code": 13,
+                "comment": 5,
+                "blank": 2
+              },
+              {
+                "file": "/home/user/spike/qg-application/scripts/lib/local-worker.ts",
+                "language": "TypeScript",
+                "code": 75,
+                "comment": 14,
+                "blank": 10
+              },
+              {
+                "file": "/home/user/spike/qg-application/scripts/e2e.ts",
+                "language": "TypeScript",
+                "code": 43,
+                "comment": 12,
+                "blank": 2
+              },
+              {
+                "file": "/home/user/spike/qg-application/scripts/seed.ts",
+                "language": "TypeScript",
+                "code": 28,
+                "comment": 8,
+                "blank": 5
+              },
+              {
+                "file": "/home/user/spike/qg-application/app/app.css",
+                "language": "CSS",
+                "code": 58,
+                "comment": 0,
+                "blank": 8
+              },
+              {
+                "file": "/home/user/spike/qg-application/migrations/0001_create_resource.sql",
+                "language": "SQL",
+                "code": 13,
+                "comment": 3,
+                "blank": 2
+              },
+              {
+                "file": "/home/user/spike/qg-application/app/aggregate-yaml.d.ts",
+                "language": "TypeScript Typings",
+                "code": 4,
+                "comment": 1,
+                "blank": 0
+              }
+            ],
+            "app (qg-application).tests": [
+              {
+                "file": "/home/user/spike/qg-application/test/browser/directory.spec.ts",
+                "language": "TypeScript",
+                "code": 58,
+                "comment": 0,
+                "blank": 8
+              },
+              {
+                "file": "/home/user/spike/qg-application/playwright.config.ts",
+                "language": "TypeScript",
+                "code": 19,
+                "comment": 5,
+                "blank": 2
+              },
+              {
+                "file": "/home/user/spike/qg-application/test/e2e/pages.test.ts",
+                "language": "TypeScript",
+                "code": 199,
+                "comment": 3,
+                "blank": 25
+              },
+              {
+                "file": "/home/user/spike/qg-application/test/integration/application-d1.test.ts",
+                "language": "TypeScript",
+                "code": 61,
+                "comment": 1,
+                "blank": 9
+              },
+              {
+                "file": "/home/user/spike/qg-application/test/support/fakes.ts",
+                "language": "TypeScript",
+                "code": 26,
+                "comment": 4,
+                "blank": 8
+              },
+              {
+                "file": "/home/user/spike/qg-application/test/integration/apply-migrations.ts",
+                "language": "TypeScript",
+                "code": 3,
+                "comment": 1,
+                "blank": 1
+              },
+              {
+                "file": "/home/user/spike/qg-application/test/integration/migrations.test.ts",
+                "language": "TypeScript",
+                "code": 27,
+                "comment": 0,
+                "blank": 4
+              },
+              {
+                "file": "/home/user/spike/qg-application/test/support/html-client.ts",
+                "language": "TypeScript",
+                "code": 92,
+                "comment": 12,
+                "blank": 16
+              },
+              {
+                "file": "/home/user/spike/qg-application/test/support/requests.ts",
+                "language": "TypeScript",
+                "code": 20,
+                "comment": 4,
+                "blank": 3
+              },
+              {
+                "file": "/home/user/spike/qg-application/test/support/memory-application.ts",
+                "language": "TypeScript",
+                "code": 20,
+                "comment": 1,
+                "blank": 2
+              },
+              {
+                "file": "/home/user/spike/qg-application/test/unit/admin-gate.test.ts",
+                "language": "TypeScript",
+                "code": 61,
+                "comment": 0,
+                "blank": 10
+              },
+              {
+                "file": "/home/user/spike/qg-application/test/unit/decision-and-guard.test.ts",
+                "language": "TypeScript",
+                "code": 56,
+                "comment": 0,
+                "blank": 8
+              },
+              {
+                "file": "/home/user/spike/qg-application/test/unit/application.test.ts",
+                "language": "TypeScript",
+                "code": 92,
+                "comment": 0,
+                "blank": 13
+              },
+              {
+                "file": "/home/user/spike/qg-application/test/unit/page-error-translator.test.ts",
+                "language": "TypeScript",
+                "code": 57,
+                "comment": 1,
+                "blank": 8
+              },
+              {
+                "file": "/home/user/spike/qg-application/test/unit/domain.test.ts",
+                "language": "TypeScript",
+                "code": 86,
+                "comment": 0,
+                "blank": 12
+              },
+              {
+                "file": "/home/user/spike/qg-application/test/unit/resource-form.test.ts",
+                "language": "TypeScript",
+                "code": 68,
+                "comment": 0,
+                "blank": 11
+              },
+              {
+                "file": "/home/user/spike/qg-application/test/unit/seed-sql-writer.test.ts",
+                "language": "TypeScript",
+                "code": 31,
+                "comment": 0,
+                "blank": 6
+              },
+              {
+                "file": "/home/user/spike/qg-application/test/integration/env.d.ts",
+                "language": "TypeScript Typings",
+                "code": 7,
+                "comment": 1,
+                "blank": 0
+              }
+            ],
+            "app (qg-application).config": [
+              {
+                "file": "/home/user/spike/qg-application/tsconfig.cloudflare.json",
+                "language": "JSON",
+                "code": 19,
+                "comment": 0,
+                "blank": 0
+              },
+              {
+                "file": "/home/user/spike/qg-application/tsconfig.json",
+                "language": "JSON",
+                "code": 11,
+                "comment": 0,
+                "blank": 0
+              },
+              {
+                "file": "/home/user/spike/qg-application/tsconfig.node.json",
+                "language": "JSON",
+                "code": 19,
+                "comment": 0,
+                "blank": 0
+              },
+              {
+                "file": "/home/user/spike/qg-application/react-router.config.ts",
+                "language": "TypeScript",
+                "code": 4,
+                "comment": 1,
+                "blank": 1
+              },
+              {
+                "file": "/home/user/spike/qg-application/vite.config.ts",
+                "language": "TypeScript",
+                "code": 7,
+                "comment": 0,
+                "blank": 1
+              },
+              {
+                "file": "/home/user/spike/qg-application/vitest.config.ts",
+                "language": "TypeScript",
+                "code": 33,
+                "comment": 10,
+                "blank": 1
+              },
+              {
+                "file": "/home/user/spike/qg-application/wrangler.jsonc",
+                "language": "JSONC",
+                "code": 20,
+                "comment": 8,
+                "blank": 0
+              },
+              {
+                "file": "/home/user/spike/qg-application/aggregates/resource.aggregate.yaml",
+                "language": "YAML",
+                "code": 35,
+                "comment": 3,
+                "blank": 0
+              }
+            ],
+            "edge library (hub-framework/edge).source": [
+              {
+                "file": "/home/user/spike/qg-application/vendor/hub-framework/edge/src/auth/constant-time.ts",
+                "language": "TypeScript",
+                "code": 10,
+                "comment": 6,
+                "blank": 2
+              },
+              {
+                "file": "/home/user/spike/qg-application/vendor/hub-framework/edge/src/core/http-method.ts",
+                "language": "TypeScript",
+                "code": 7,
+                "comment": 3,
+                "blank": 3
+              },
+              {
+                "file": "/home/user/spike/qg-application/vendor/hub-framework/edge/src/core/errors.ts",
+                "language": "TypeScript",
+                "code": 78,
+                "comment": 24,
+                "blank": 21
+              },
+              {
+                "file": "/home/user/spike/qg-application/vendor/hub-framework/edge/src/core/ports.ts",
+                "language": "TypeScript",
+                "code": 29,
+                "comment": 14,
+                "blank": 7
+              },
+              {
+                "file": "/home/user/spike/qg-application/vendor/hub-framework/edge/src/descriptor/yaml.ts",
+                "language": "TypeScript",
+                "code": 5,
+                "comment": 5,
+                "blank": 1
+              },
+              {
+                "file": "/home/user/spike/qg-application/vendor/hub-framework/edge/src/descriptor/aggregate-descriptor.ts",
+                "language": "TypeScript",
+                "code": 156,
+                "comment": 19,
+                "blank": 18
+              },
+              {
+                "file": "/home/user/spike/qg-application/vendor/hub-framework/edge/src/descriptor/spec-reader.ts",
+                "language": "TypeScript",
+                "code": 88,
+                "comment": 14,
+                "blank": 13
+              },
+              {
+                "file": "/home/user/spike/qg-application/vendor/hub-framework/edge/src/auth/admin-authenticator.ts",
+                "language": "TypeScript",
+                "code": 19,
+                "comment": 8,
+                "blank": 5
+              },
+              {
+                "file": "/home/user/spike/qg-application/vendor/hub-framework/edge/src/domain/aggregate-definition.ts",
+                "language": "TypeScript",
+                "code": 50,
+                "comment": 11,
+                "blank": 8
+              },
+              {
+                "file": "/home/user/spike/qg-application/vendor/hub-framework/edge/src/domain/principal.ts",
+                "language": "TypeScript",
+                "code": 14,
+                "comment": 1,
+                "blank": 4
+              },
+              {
+                "file": "/home/user/spike/qg-application/vendor/hub-framework/edge/src/domain/lifecycle.ts",
+                "language": "TypeScript",
+                "code": 82,
+                "comment": 17,
+                "blank": 14
+              },
+              {
+                "file": "/home/user/spike/qg-application/vendor/hub-framework/edge/src/domain/search-projection.ts",
+                "language": "TypeScript",
+                "code": 14,
+                "comment": 6,
+                "blank": 3
+              },
+              {
+                "file": "/home/user/spike/qg-application/vendor/hub-framework/edge/src/http/aggregate-endpoint.ts",
+                "language": "TypeScript",
+                "code": 45,
+                "comment": 6,
+                "blank": 3
+              },
+              {
+                "file": "/home/user/spike/qg-application/vendor/hub-framework/edge/src/domain/aggregate-record.ts",
+                "language": "TypeScript",
+                "code": 75,
+                "comment": 13,
+                "blank": 9
+              },
+              {
+                "file": "/home/user/spike/qg-application/vendor/hub-framework/edge/src/http/http-result.ts",
+                "language": "TypeScript",
+                "code": 16,
+                "comment": 2,
+                "blank": 1
+              },
+              {
+                "file": "/home/user/spike/qg-application/vendor/hub-framework/edge/src/http/json-body-reader.ts",
+                "language": "TypeScript",
+                "code": 16,
+                "comment": 6,
+                "blank": 3
+              },
+              {
+                "file": "/home/user/spike/qg-application/vendor/hub-framework/edge/src/domain/list-query.ts",
+                "language": "TypeScript",
+                "code": 30,
+                "comment": 8,
+                "blank": 5
+              },
+              {
+                "file": "/home/user/spike/qg-application/vendor/hub-framework/edge/src/http/operations.ts",
+                "language": "TypeScript",
+                "code": 75,
+                "comment": 11,
+                "blank": 18
+              },
+              {
+                "file": "/home/user/spike/qg-application/vendor/hub-framework/edge/src/http/path-router.ts",
+                "language": "TypeScript",
+                "code": 32,
+                "comment": 8,
+                "blank": 3
+              },
+              {
+                "file": "/home/user/spike/qg-application/vendor/hub-framework/edge/src/http/error-responder.ts",
+                "language": "TypeScript",
+                "code": 57,
+                "comment": 6,
+                "blank": 7
+              },
+              {
+                "file": "/home/user/spike/qg-application/vendor/hub-framework/edge/src/index.ts",
+                "language": "TypeScript",
+                "code": 57,
+                "comment": 7,
+                "blank": 9
+              },
+              {
+                "file": "/home/user/spike/qg-application/vendor/hub-framework/edge/src/http/hub.ts",
+                "language": "TypeScript",
+                "code": 118,
+                "comment": 19,
+                "blank": 12
+              },
+              {
+                "file": "/home/user/spike/qg-application/vendor/hub-framework/edge/src/persistence/aggregate-repository.ts",
+                "language": "TypeScript",
+                "code": 9,
+                "comment": 17,
+                "blank": 5
+              },
+              {
+                "file": "/home/user/spike/qg-application/vendor/hub-framework/edge/src/persistence/d1/aggregate-table.ts",
+                "language": "TypeScript",
+                "code": 29,
+                "comment": 11,
+                "blank": 4
+              },
+              {
+                "file": "/home/user/spike/qg-application/vendor/hub-framework/edge/src/logging/logger.ts",
+                "language": "TypeScript",
+                "code": 29,
+                "comment": 11,
+                "blank": 9
+              },
+              {
+                "file": "/home/user/spike/qg-application/vendor/hub-framework/edge/src/persistence/d1/d1-aggregate-repository.ts",
+                "language": "TypeScript",
+                "code": 84,
+                "comment": 9,
+                "blank": 9
+              },
+              {
+                "file": "/home/user/spike/qg-application/vendor/hub-framework/edge/src/persistence/d1/index.ts",
+                "language": "TypeScript",
+                "code": 4,
+                "comment": 0,
+                "blank": 0
+              },
+              {
+                "file": "/home/user/spike/qg-application/vendor/hub-framework/edge/src/persistence/memory/memory-aggregate-repository.ts",
+                "language": "TypeScript",
+                "code": 37,
+                "comment": 4,
+                "blank": 6
+              },
+              {
+                "file": "/home/user/spike/qg-application/vendor/hub-framework/edge/src/persistence/d1/d1-repository-factory.ts",
+                "language": "TypeScript",
+                "code": 16,
+                "comment": 10,
+                "blank": 1
+              },
+              {
+                "file": "/home/user/spike/qg-application/vendor/hub-framework/edge/src/persistence/repository-registry.ts",
+                "language": "TypeScript",
+                "code": 17,
+                "comment": 7,
+                "blank": 3
+              },
+              {
+                "file": "/home/user/spike/qg-application/vendor/hub-framework/edge/src/persistence/d1/d1-database.ts",
+                "language": "TypeScript",
+                "code": 15,
+                "comment": 5,
+                "blank": 2
+              },
+              {
+                "file": "/home/user/spike/qg-application/vendor/hub-framework/edge/src/service/aggregate-service.ts",
+                "language": "TypeScript",
+                "code": 58,
+                "comment": 26,
+                "blank": 7
+              },
+              {
+                "file": "/home/user/spike/qg-application/vendor/hub-framework/edge/src/service/query-parser.ts",
+                "language": "TypeScript",
+                "code": 40,
+                "comment": 8,
+                "blank": 7
+              },
+              {
+                "file": "/home/user/spike/qg-application/vendor/hub-framework/edge/src/validation/schema-registry.ts",
+                "language": "TypeScript",
+                "code": 26,
+                "comment": 8,
+                "blank": 7
+              },
+              {
+                "file": "/home/user/spike/qg-application/vendor/hub-framework/edge/src/validation/cfworker-schema-validator.ts",
+                "language": "TypeScript",
+                "code": 99,
+                "comment": 16,
+                "blank": 11
+              },
+              {
+                "file": "/home/user/spike/qg-application/vendor/hub-framework/edge/src/service/access-policy.ts",
+                "language": "TypeScript",
+                "code": 16,
+                "comment": 7,
+                "blank": 4
+              },
+              {
+                "file": "/home/user/spike/qg-application/vendor/hub-framework/edge/src/validation/schema-validator.ts",
+                "language": "TypeScript",
+                "code": 10,
+                "comment": 3,
+                "blank": 3
+              },
+              {
+                "file": "/home/user/spike/qg-application/vendor/hub-framework/edge/src/vite/index.ts",
+                "language": "TypeScript",
+                "code": 23,
+                "comment": 7,
+                "blank": 2
+              },
+              {
+                "file": "/home/user/spike/qg-application/vendor/hub-framework/edge/src/workflow/builtin/noop-step.ts",
+                "language": "TypeScript",
+                "code": 7,
+                "comment": 2,
+                "blank": 3
+              },
+              {
+                "file": "/home/user/spike/qg-application/vendor/hub-framework/edge/src/workflow/builtin/index.ts",
+                "language": "TypeScript",
+                "code": 12,
+                "comment": 4,
+                "blank": 2
+              },
+              {
+                "file": "/home/user/spike/qg-application/vendor/hub-framework/edge/src/workflow/exchange.ts",
+                "language": "TypeScript",
+                "code": 27,
+                "comment": 11,
+                "blank": 4
+              },
+              {
+                "file": "/home/user/spike/qg-application/vendor/hub-framework/edge/src/workflow/template.ts",
+                "language": "TypeScript",
+                "code": 11,
+                "comment": 5,
+                "blank": 0
+              },
+              {
+                "file": "/home/user/spike/qg-application/vendor/hub-framework/edge/src/workflow/step-registry.ts",
+                "language": "TypeScript",
+                "code": 23,
+                "comment": 8,
+                "blank": 5
+              },
+              {
+                "file": "/home/user/spike/qg-application/vendor/hub-framework/edge/src/workflow/workflow-step.ts",
+                "language": "TypeScript",
+                "code": 13,
+                "comment": 6,
+                "blank": 3
+              },
+              {
+                "file": "/home/user/spike/qg-application/vendor/hub-framework/edge/src/workflow/workflow.ts",
+                "language": "TypeScript",
+                "code": 56,
+                "comment": 13,
+                "blank": 8
+              },
+              {
+                "file": "/home/user/spike/qg-application/vendor/hub-framework/edge/src/workflow/builtin/log-writer-step.ts",
+                "language": "TypeScript",
+                "code": 43,
+                "comment": 8,
+                "blank": 8
+              }
+            ],
+            "edge library (hub-framework/edge).tests": [
+              {
+                "file": "/home/user/spike/qg-application/vendor/hub-framework/edge/test/integration/database.ts",
+                "language": "TypeScript",
+                "code": 9,
+                "comment": 1,
+                "blank": 2
+              },
+              {
+                "file": "/home/user/spike/qg-application/vendor/hub-framework/edge/test/integration/d1-repository.test.ts",
+                "language": "TypeScript",
+                "code": 44,
+                "comment": 0,
+                "blank": 6
+              },
+              {
+                "file": "/home/user/spike/qg-application/vendor/hub-framework/edge/test/support/hub-contract.ts",
+                "language": "TypeScript",
+                "code": 115,
+                "comment": 5,
+                "blank": 12
+              },
+              {
+                "file": "/home/user/spike/qg-application/vendor/hub-framework/edge/test/support/fixtures.ts",
+                "language": "TypeScript",
+                "code": 96,
+                "comment": 9,
+                "blank": 15
+              },
+              {
+                "file": "/home/user/spike/qg-application/vendor/hub-framework/edge/test/support/repository-contract.ts",
+                "language": "TypeScript",
+                "code": 92,
+                "comment": 5,
+                "blank": 11
+              },
+              {
+                "file": "/home/user/spike/qg-application/vendor/hub-framework/edge/test/integration/hub-d1.test.ts",
+                "language": "TypeScript",
+                "code": 32,
+                "comment": 0,
+                "blank": 2
+              },
+              {
+                "file": "/home/user/spike/qg-application/vendor/hub-framework/edge/test/unit/aggregate-record.test.ts",
+                "language": "TypeScript",
+                "code": 41,
+                "comment": 0,
+                "blank": 5
+              },
+              {
+                "file": "/home/user/spike/qg-application/vendor/hub-framework/edge/test/unit/auth.test.ts",
+                "language": "TypeScript",
+                "code": 37,
+                "comment": 0,
+                "blank": 7
+              },
+              {
+                "file": "/home/user/spike/qg-application/vendor/hub-framework/edge/test/unit/descriptor.test.ts",
+                "language": "TypeScript",
+                "code": 74,
+                "comment": 0,
+                "blank": 6
+              },
+              {
+                "file": "/home/user/spike/qg-application/vendor/hub-framework/edge/test/unit/lifecycle.test.ts",
+                "language": "TypeScript",
+                "code": 47,
+                "comment": 0,
+                "blank": 6
+              },
+              {
+                "file": "/home/user/spike/qg-application/vendor/hub-framework/edge/test/unit/error-responder.test.ts",
+                "language": "TypeScript",
+                "code": 51,
+                "comment": 0,
+                "blank": 5
+              },
+              {
+                "file": "/home/user/spike/qg-application/vendor/hub-framework/edge/test/unit/hub.test.ts",
+                "language": "TypeScript",
+                "code": 78,
+                "comment": 0,
+                "blank": 7
+              },
+              {
+                "file": "/home/user/spike/qg-application/vendor/hub-framework/edge/test/unit/path-router.test.ts",
+                "language": "TypeScript",
+                "code": 17,
+                "comment": 0,
+                "blank": 3
+              },
+              {
+                "file": "/home/user/spike/qg-application/vendor/hub-framework/edge/test/unit/query-parser.test.ts",
+                "language": "TypeScript",
+                "code": 33,
+                "comment": 0,
+                "blank": 6
+              },
+              {
+                "file": "/home/user/spike/qg-application/vendor/hub-framework/edge/test/unit/memory-repository.test.ts",
+                "language": "TypeScript",
+                "code": 3,
+                "comment": 0,
+                "blank": 1
+              },
+              {
+                "file": "/home/user/spike/qg-application/vendor/hub-framework/edge/test/unit/aggregate-service.test.ts",
+                "language": "TypeScript",
+                "code": 96,
+                "comment": 0,
+                "blank": 10
+              },
+              {
+                "file": "/home/user/spike/qg-application/vendor/hub-framework/edge/test/unit/schema-validator.test.ts",
+                "language": "TypeScript",
+                "code": 44,
+                "comment": 0,
+                "blank": 8
+              },
+              {
+                "file": "/home/user/spike/qg-application/vendor/hub-framework/edge/test/unit/vite-plugin.test.ts",
+                "language": "TypeScript",
+                "code": 26,
+                "comment": 0,
+                "blank": 4
+              },
+              {
+                "file": "/home/user/spike/qg-application/vendor/hub-framework/edge/test/unit/workflow.test.ts",
+                "language": "TypeScript",
+                "code": 123,
+                "comment": 0,
+                "blank": 10
+              },
+              {
+                "file": "/home/user/spike/qg-application/vendor/hub-framework/edge/test/integration/env.d.ts",
+                "language": "TypeScript Typings",
+                "code": 5,
+                "comment": 1,
+                "blank": 0
+              }
+            ],
+            "edge library (hub-framework/edge).config": [
+              {
+                "file": "/home/user/spike/qg-application/vendor/hub-framework/edge/tsconfig.base.json",
+                "language": "JSON",
+                "code": 22,
+                "comment": 0,
+                "blank": 0
+              },
+              {
+                "file": "/home/user/spike/qg-application/vendor/hub-framework/edge/package.json",
+                "language": "JSON",
+                "code": 64,
+                "comment": 0,
+                "blank": 0
+              },
+              {
+                "file": "/home/user/spike/qg-application/vendor/hub-framework/edge/tsconfig.json",
+                "language": "JSON",
+                "code": 8,
+                "comment": 0,
+                "blank": 0
+              },
+              {
+                "file": "/home/user/spike/qg-application/vendor/hub-framework/edge/tsconfig.build.json",
+                "language": "JSON",
+                "code": 12,
+                "comment": 0,
+                "blank": 0
+              },
+              {
+                "file": "/home/user/spike/qg-application/vendor/hub-framework/edge/vitest.config.ts",
+                "language": "TypeScript",
+                "code": 30,
+                "comment": 6,
+                "blank": 1
+              }
+            ],
+            "dependencies": [
+              {
+                "label": "qg-application",
+                "kind": "npm",
+                "direct": 19,
+                "directRuntime": 5,
+                "total": 311
+              },
+              {
+                "label": "hub-framework/edge",
+                "kind": "npm",
+                "direct": 8,
+                "directRuntime": 2,
+                "total": 173
+              }
+            ]
+          }
+        }
+      },
+      "durationMs": 1259
+    }
+  ]
+}

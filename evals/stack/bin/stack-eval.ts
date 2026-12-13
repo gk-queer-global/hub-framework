@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import {
@@ -51,6 +51,7 @@ const caveats = [...GENERAL_CAVEATS, ...stacks.flatMap((s) => s.annotations('cav
 const result = await run.run({ workDir, environment, caveats, skipBuild: values['skip-build'] });
 await writer.write(result, join(outDir, 'results.json'));
 await writeFile(join(outDir, 'report.md'), renderer.render(result));
+await rm(join(outDir, 'results.partial.json'), { force: true });
 log(`wrote ${join(outDir, 'results.json')} and report.md`);
 const failed = result.measurements.flatMap((m) => Object.entries(m.stacks).filter(([, o]) => o.status === 'failed').map(([id, o]) => `${m.id}/${id}: ${o.reason}`));
 if (failed.length) log(`failed: \n  ${failed.join('\n  ')}`);

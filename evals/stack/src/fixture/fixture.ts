@@ -33,7 +33,7 @@ export class FixtureSpec {
   readonly searchQuery = 'sliding scale';
 
   constructor(init: FixtureSpecInit) {
-    for (const [name, value] of Object.entries(init)) {
+    for (const [name, value] of Object.entries({ approved: init.approved, pending: init.pending, seed: init.seed, searchEvery: init.searchEvery })) {
       if (!Number.isInteger(value) || value < 0) throw new RangeError(`fixture ${name} must be a whole number, 0 or more`);
     }
     if (init.searchEvery < 1) throw new RangeError('fixture searchEvery must be 1 or more');
