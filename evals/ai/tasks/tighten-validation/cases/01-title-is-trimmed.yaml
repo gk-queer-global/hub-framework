@@ -1,0 +1,15 @@
+name: titles are trimmed before they are stored and returned
+steps:
+  - name: submit a title with spaces and a tab around it
+    request: { method: POST, path: /api/resource, json: { title: "  \tCommunity fridge ${CASE_ID}  ", kind: community } }
+    expect: { status: 201, json: { title: "Community fridge ${CASE_ID}" } }
+    save: { resourceId: id }
+  - name: the stored title is trimmed
+    request: { method: GET, path: "/api/resource/${resourceId}", auth: admin }
+    expect: { status: 200, json: { title: "Community fridge ${CASE_ID}" } }
+  - name: inner white space is kept
+    request: { method: POST, path: /api/resource, json: { title: " Two  spaces ${CASE_ID} ", kind: community } }
+    expect: { status: 201, json: { title: "Two  spaces ${CASE_ID}" } }
+  - name: exactly three characters after trimming is accepted
+    request: { method: POST, path: /api/resource, json: { title: " abc ", kind: event } }
+    expect: { status: 201, json: { title: "abc" } }

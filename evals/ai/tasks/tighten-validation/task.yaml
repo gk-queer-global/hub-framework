@@ -1,0 +1,41 @@
+id: tighten-validation
+title: Trim resource titles before validating and storing them
+prompt: |
+  Moderators keep seeing titles like "   ab" or "Clinic   " in the queue: leading and trailing spaces
+  get stored as typed, and a title made only of spaces can slip through the length rule. Tighten the
+  title rule.
+
+  Behaviour of the HTTP API for `POST /api/resource`:
+
+  - The title is trimmed (leading and trailing white space: spaces, tabs, line breaks) **before**
+    it is validated and before it is stored. Responses and later reads return the trimmed title.
+  - The length rules apply to the trimmed title: fewer than 3 characters after trimming (including a
+    title of only white space) is refused with `400` and `{"error": "validation", "details": [...]}`
+    (at least one entry); more than 200 characters after trimming is refused the same way. So
+    `"  ab  "` is refused, `" abc "` is accepted and stored as `"abc"`, and a title of exactly 200
+    characters is accepted even with spaces around it.
+  - White space inside the title is kept as it is. Other fields are unchanged.
+
+  Done when titles are stored trimmed, the length rules hold after trimming, and every existing test
+  still passes.
+hints:
+  a: |
+    - `POST` bodies are checked twice: first by the hub's `JSONSchemaValidator` step against
+      `aggregates/resource/resource.schema.json` (configured in `apps/queerglobal/hubconfig/aggregates/resource.yaml`,
+      implemented in `service/task/builtin`), then by the domain in
+      `apps/queerglobal/internal/resource/submission.go` (`NewSubmission`).
+    - The request is decoded in `apps/queerglobal/internal/httpapi/target.go`.
+  b: |
+    - `POST` bodies are checked by the hub library in `vendor/hub-framework/edge/src` against
+      `vendor/hub-framework/aggregates/resource/resource.schema.json` (`validation/`, called from
+      `service/aggregate-service.ts`); requests come in through `http/`.
+    - The submit page validates with the same validator (`app/domain/resource-form.ts`,
+      `app/server/resource-directory.server.ts`); only the HTTP API is graded.
+hiddenCases: cases
+notes: |
+  On both stacks a JSON Schema check runs before any application code, so "trim before validation"
+  needs a normalisation step ahead of the schema check (or an equivalent) on both. The 200-character
+  step is what distinguishes trimming before validation from trimming afterwards. On the Go stack a
+  whitespace-only title was already refused by the domain ("title is required") while B accepted
+  it; each hidden case also contains steps that fail on both baselines (a stored title is not
+  trimmed on either), so every hidden case fails on both unmodified workspaces.
