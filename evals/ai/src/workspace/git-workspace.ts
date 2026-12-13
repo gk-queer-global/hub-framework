@@ -37,9 +37,19 @@ export class GitWorkspace {
     await this.#git('apply seeded bug', ['apply', '--whitespace=nowarn', patchFile]);
   }
 
-  /** Creates the repository and its single baseline commit. */
-  async commitBaseline(message: string): Promise<string> {
+  /**
+   * Creates the repository and stages every file currently in the folder,
+   * ignored or not. Call it right after exporting the source and before
+   * adding dependencies, so source files that happen to match an ignore
+   * rule (such as an inlined submodule's `target/` folders) are still tracked.
+   */
+  async initTrackingEverything(): Promise<void> {
     await this.#git('git init', ['init', '-q', '-b', 'main']);
+    await this.#git('git add -f', ['add', '-f', '-A', '.']);
+  }
+
+  /** Stages the remaining changes (respecting ignore rules) and makes the single baseline commit. */
+  async commitBaseline(message: string): Promise<string> {
     await this.#git('git add', ['add', '-A']);
     await this.#git('git commit', [...IDENTITY, 'commit', '-q', '--no-verify', '-m', message]);
     await this.#git('git tag', [...IDENTITY, 'tag', BASELINE_TAG]);
@@ -55,13 +65,16 @@ export class GitWorkspace {
 
   /**
    * The solver's change, committed or not, against the baseline: staged into
-   * a throwaway index so the solver's own index is left alone.
+   * a throwaway index (seeded from the baseline tree) so the solver's own
+   * index is left alone.
    */
   async changeSummary(): Promise<ChangeSummary> {
     const baseline = await this.baselineCommit();
     const scratch = await mkdtemp(join(tmpdir(), 'evals-index-'));
     try {
       const env = { GIT_INDEX_FILE: join(scratch, 'index') };
+      // Start from the baseline tree so files tracked despite an ignore rule stay tracked.
+      await this.#git('git read-tree (scratch index)', ['read-tree', baseline], env);
       await this.#git('git add (scratch index)', ['add', '-A'], env);
       const stat = await this.#git('git diff --shortstat', ['diff', '--cached', '--shortstat', baseline], env);
       const names = await this.#git('git diff --name-only', ['-c', 'core.quotepath=off', 'diff', '--cached', '--name-only', baseline], env);

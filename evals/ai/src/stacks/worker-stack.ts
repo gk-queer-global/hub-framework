@@ -40,6 +40,7 @@ export class WorkerStack implements StackAdapter {
         new LinkedDirectoryCopy(context.runner, join(context.config.repo, 'node_modules'), 'node_modules'),
         new LinkedDirectoryCopy(context.runner, join(context.harness.conformanceRunnerDir, 'node_modules'), 'vendor/hub-framework/conformance/runner/node_modules'),
       ]),
+      contractCasesPath: 'vendor/hub-framework/conformance/cases',
       guide: WorkerStack.GUIDE,
       afterPrepare: async (dir) => {
         const outcome = await this.#runner.run(this.#buildEdge(dir));

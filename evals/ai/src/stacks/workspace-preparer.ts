@@ -24,6 +24,8 @@ export interface WorkspaceRecipe {
   readonly dependencies: DependencyProvisioner;
   /** Markdown "how to build, run and test" for TASK.md. */
   readonly guide: string;
+  /** Workspace-relative folder of the original contract cases (named in TASK.md). */
+  readonly contractCasesPath: string;
   /** Runs after the seeded bug is applied, before the baseline commit (for example to build a library). */
   readonly afterPrepare?: (dir: string) => Promise<void>;
 }
@@ -44,12 +46,13 @@ export class WorkspacePreparer {
   async prepare(recipe: WorkspaceRecipe, task: TaskDefinition, dir: string): Promise<PreparedWorkspace> {
     await assertEmpty(dir);
     await recipe.source.exportTo(dir);
-    await recipe.dependencies.provision(dir);
     const workspace = new GitWorkspace(this.#runner, dir);
+    await workspace.initTrackingEverything();
+    await recipe.dependencies.provision(dir);
     const bug = task.seededBugFor(recipe.stack);
     if (bug !== undefined) await workspace.applyPatch(bug);
     if (recipe.afterPrepare) await recipe.afterPrepare(dir);
-    await writeFile(join(dir, WorkspacePreparer.BRIEF_FILE), new TaskBrief(task, recipe.stack, recipe.guide).render(), 'utf8');
+    await writeFile(join(dir, WorkspacePreparer.BRIEF_FILE), new TaskBrief(task, recipe.stack, recipe.guide, recipe.contractCasesPath).render(), 'utf8');
     const baselineCommit = await workspace.commitBaseline(`Baseline for task ${task.id}`);
     return { dir, baselineCommit, briefPath: WorkspacePreparer.BRIEF_FILE };
   }

@@ -33,6 +33,7 @@ export class GoHubStack implements StackAdapter {
       stack: this.id,
       source,
       dependencies: new DependencyPlan([new LinkedDirectoryCopy(context.runner, join(context.harness.conformanceRunnerDir, 'node_modules'), 'conformance/runner/node_modules')]),
+      contractCasesPath: 'conformance/cases',
       guide: GoHubStack.GUIDE,
     };
   }
