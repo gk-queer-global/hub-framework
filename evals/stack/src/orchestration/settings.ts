@@ -37,7 +37,6 @@ const ISOLATED_CACHES = {
   GOCACHE: '${SETUP_DIR}/.cache/gobuild',
   npm_config_cache: '${SETUP_DIR}/.cache/npm',
   PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1',
-  CI: 'true',
 };
 
 /** Named settings bundles; `full` is the one results are reported from. */
