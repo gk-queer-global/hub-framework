@@ -1,0 +1,23 @@
+name: submissions that break the schema are refused
+steps:
+  - name: missing title
+    request: { method: POST, path: /api/resource, json: { kind: medical } }
+    expect: { status: 400, json: { error: validation, details: { $type: array, $minLength: 1 } } }
+  - name: title too short
+    request: { method: POST, path: /api/resource, json: { title: "ab", kind: medical } }
+    expect: { status: 400, json: { error: validation } }
+  - name: unknown kind
+    request: { method: POST, path: /api/resource, json: { title: "Something ${RUN_ID}", kind: spaceship } }
+    expect: { status: 400, json: { error: validation } }
+  - name: link must be https
+    request: { method: POST, path: /api/resource, json: { title: "Something ${RUN_ID}", kind: event, link: "http://example.org" } }
+    expect: { status: 400, json: { error: validation } }
+  - name: member cannot set status
+    request: { method: POST, path: /api/resource, json: { title: "Self approved ${RUN_ID}", kind: event, status: approved } }
+    expect: { status: 400, json: { error: validation } }
+  - name: member cannot set id
+    request: { method: POST, path: /api/resource, json: { title: "Chosen id ${RUN_ID}", kind: event, id: "00000000-0000-0000-0000-000000000000" } }
+    expect: { status: 400, json: { error: validation } }
+  - name: body that is not JSON
+    request: { method: POST, path: /api/resource, body: "not json", headers: { Content-Type: application/json } }
+    expect: { status: 400 }

@@ -1,0 +1,431 @@
+diff --git a/app/components/form-field.tsx b/app/components/form-field.tsx
+index 6c30d87..aa1068a 100644
+--- a/app/components/form-field.tsx
++++ b/app/components/form-field.tsx
+@@ -1,4 +1,13 @@
+-import type { FormField } from '../domain/resource-form';
++import type { FieldControl, FormField } from '../domain/resource-form';
++
++type InputControl = Exclude<FieldControl, 'select' | 'textarea'>;
++
++/** The `<input>` type and on-screen keyboard for each single-line control. */
++const INPUT_ATTRIBUTES: Readonly<Record<InputControl, { readonly type: string; readonly inputMode?: 'url' | 'email' }>> = {
++  text: { type: 'text' },
++  url: { type: 'url', inputMode: 'url' },
++  email: { type: 'email', inputMode: 'email' },
++};
+ 
+ /**
+  * One labelled form control with its hint and error, wired for assistive
+@@ -48,12 +57,12 @@ export function FormFieldControl({ field, value, error }: { field: FormField; va
+       ) : (
+         <input
+           {...common}
+-          type={field.control === 'url' ? 'url' : 'text'}
++          type={INPUT_ATTRIBUTES[field.control].type}
+           defaultValue={value}
+           minLength={field.minLength}
+           maxLength={field.maxLength}
+           pattern={field.pattern}
+-          inputMode={field.control === 'url' ? 'url' : undefined}
++          inputMode={INPUT_ATTRIBUTES[field.control].inputMode}
+           autoComplete="off"
+         />
+       )}
+diff --git a/app/domain/resource-form.ts b/app/domain/resource-form.ts
+index da7f870..f506354 100644
+--- a/app/domain/resource-form.ts
++++ b/app/domain/resource-form.ts
+@@ -3,7 +3,7 @@ import { ResourceKind } from './resource-kind';
+ import { requiredFields, stringProperty } from './resource-schema';
+ 
+ /** How a field is drawn. */
+-export type FieldControl = 'text' | 'url' | 'select' | 'textarea';
++export type FieldControl = 'text' | 'url' | 'email' | 'select' | 'textarea';
+ 
+ /** One field of the submit form: its label, control and the schema's HTML constraints. */
+ export interface FormField {
+@@ -27,13 +27,19 @@ export interface FormState {
+ /** Turns a schema issue into a sentence about a labelled field. A registry, not a switch. */
+ type MessageBuilder = (field: FormField) => string;
+ 
++/** What a `format` failure means for each kind of control that has a format. */
++const FORMAT_MESSAGES: Readonly<Partial<Record<FieldControl, MessageBuilder>>> = {
++  url: (field) => `${field.label} must be a full web address, like https://example.org.`,
++  email: (field) => `${field.label} must be an email address, like name@example.org.`,
++};
++
+ const MESSAGES: Readonly<Record<string, MessageBuilder>> = {
+   required: (field) => (field.control === 'select' ? `Choose a ${field.label.toLowerCase()}.` : `Enter a ${field.label.toLowerCase()}.`),
+   minLength: (field) => `${field.label} must be at least ${field.minLength ?? 0} characters.`,
+   maxLength: (field) => `${field.label} must be at most ${field.maxLength ?? 0} characters.`,
+   enum: (field) => `Choose a ${field.label.toLowerCase()} from the list.`,
+   pattern: (field) => (field.control === 'url' ? `${field.label} must start with https://.` : `${field.label} is not in the expected format.`),
+-  format: (field) => (field.control === 'url' ? `${field.label} must be a full web address, like https://example.org.` : `${field.label} is not valid.`),
++  format: (field) => FORMAT_MESSAGES[field.control]?.(field) ?? `${field.label} is not valid.`,
+   type: (field) => `${field.label} is not valid.`,
+ };
+ 
+@@ -133,6 +139,13 @@ export class ResourceForm {
+         ...(stringProperty('link').pattern === undefined ? {} : { pattern: `${(stringProperty('link').pattern ?? '').replace(/^\^/u, '')}.*` }),
+       },
+       { name: 'description', label: 'Description', control: 'textarea', ...constraints('description') },
++      {
++        name: 'contactEmail',
++        label: 'Contact email',
++        hint: 'An address people can use to reach the organisation.',
++        control: 'email',
++        ...constraints('contactEmail'),
++      },
+     ];
+   }
+ }
+diff --git a/app/domain/resource.ts b/app/domain/resource.ts
+index 451dc15..98304fd 100644
+--- a/app/domain/resource.ts
++++ b/app/domain/resource.ts
+@@ -4,6 +4,10 @@ import { ResourceKind } from './resource-kind';
+ /** Lifecycle states of a resource, as the descriptor declares them. */
+ export type ResourceStatus = 'pending' | 'approved' | 'rejected';
+ 
++/** Optional free-text fields of the schema, copied into the view only when present. */
++const OPTIONAL_TEXT_FIELDS = ['location', 'link', 'description', 'contactEmail'] as const satisfies readonly (keyof ResourceView)[];
++type OptionalTextField = (typeof OPTIONAL_TEXT_FIELDS)[number];
++
+ /** A plain, serializable resource for pages (loader data crosses the network as JSON). */
+ export interface ResourceView {
+   readonly id: string;
+@@ -13,6 +17,7 @@ export interface ResourceView {
+   readonly location?: string;
+   readonly link?: string;
+   readonly description?: string;
++  readonly contactEmail?: string;
+   readonly status: ResourceStatus;
+   readonly createdAt: string;
+   readonly updatedAt: string;
+@@ -50,17 +55,17 @@ export class Resource {
+       return typeof value === 'string' && value.length > 0 ? value : undefined;
+     };
+     const kind = text('kind') ?? '';
+-    const location = text('location');
+-    const link = text('link');
+-    const description = text('description');
++    const optional: Partial<Record<OptionalTextField, string>> = {};
++    for (const name of OPTIONAL_TEXT_FIELDS) {
++      const value = text(name);
++      if (value !== undefined) optional[name] = value;
++    }
+     return {
+       id: this.record.id,
+       title: text('title') ?? '',
+       kind,
+       kindLabel: ResourceKind.labelOf(kind),
+-      ...(location === undefined ? {} : { location }),
+-      ...(link === undefined ? {} : { link }),
+-      ...(description === undefined ? {} : { description }),
++      ...optional,
+       status: this.status,
+       createdAt: this.record.createdAt.toISOString(),
+       updatedAt: this.record.updatedAt.toISOString(),
+diff --git a/app/routes/resource-detail.tsx b/app/routes/resource-detail.tsx
+index fb55fad..5be34f6 100644
+--- a/app/routes/resource-detail.tsx
++++ b/app/routes/resource-detail.tsx
+@@ -51,6 +51,14 @@ export default function ResourceDetail({ loaderData }: Route.ComponentProps) {
+             </dd>
+           </>
+         ) : null}
++        {resource.contactEmail ? (
++          <>
++            <dt>Contact</dt>
++            <dd>
++              <a href={`mailto:${resource.contactEmail}`}>{resource.contactEmail}</a>
++            </dd>
++          </>
++        ) : null}
+         <dt>Added</dt>
+         <dd>
+           <time dateTime={resource.createdAt}>{DateLabel.of(resource.createdAt)}</time>
+diff --git a/docs/manual-test-steps.md b/docs/manual-test-steps.md
+index 1d25ef3..a4196d1 100644
+--- a/docs/manual-test-steps.md
++++ b/docs/manual-test-steps.md
+@@ -56,8 +56,9 @@ first deploy, with JavaScript both on and off.
+ 
+ 11. Open `/submit`.
+     **Expected:** fields Title, Kind, Location (optional, with the hint "City,
+-    region or \"Online\"."), Link (optional), Description (optional) and the
+-    button "Send for review". Every field has a visible label.
++    region or \"Online\"."), Link (optional), Description (optional), Contact
++    email (optional, an email box) and the button "Send for review". Every
++    field has a visible label.
+ 12. Type `ab` in Title, leave Kind empty, type `http://x` in Link and press
+     "Send for review".
+     **Expected:** status 400, a "There is a problem" box at the top that gets
+@@ -66,8 +67,13 @@ first deploy, with JavaScript both on and off.
+     each field shows its error next to it; what you typed is still there.
+ 13. Click "Choose a kind." in the error box.
+     **Expected:** focus moves to the Kind box.
+-14. Fix the form (Title "Manual test clinic", Kind "Medical", Link
+-    `https://example.org/manual`) and press "Send for review".
++14. Type `help-at-example.org` in Contact email and press "Send for review"
++    with JavaScript off (the browser's own email check would stop it first).
++    **Expected:** the error "Contact email must be an email address, like
++    name@example.org." next to the field.
++    Then fix the form (Title "Manual test clinic", Kind "Medical", Link
++    `https://example.org/manual`, Contact email `help@example.org`) and press
++    "Send for review".
+     **Expected:** a redirect to `/submit/thanks` with "Thank you" and a note
+     that a volunteer checks every submission. The directory does not list it.
+ 15. Turn JavaScript off in the browser and repeat steps 12 and 14.
+@@ -99,7 +105,8 @@ first deploy, with JavaScript both on and off.
+ 21. Press "Approve" on "Manual test clinic".
+     **Expected:** a redirect back to the pending tab with the notice
+     `Approved “Manual test clinic”.`; it is gone from Pending and shows under
+-    Approved; the public directory lists it; reloading the page does not
++    Approved; the public directory lists it; its detail page shows "Contact"
++    with a `mailto:help@example.org` link; reloading the page does not
+     approve anything twice.
+ 22. Press "Reject" on "Sliding-Scale Therapy Practice".
+     **Expected:** the notice `Rejected “Sliding-Scale Therapy Practice”.`; it
+@@ -123,6 +130,16 @@ first deploy, with JavaScript both on and off.
+       --base-url http://localhost:8787 --cases ../cases --report report.json
+     ```
+     **Expected:** `# passed 9, failed 0`.
++    Then submit with a contact email and read it back:
++    ```sh
++    curl -s http://localhost:8787/api/resource -H 'Content-Type: application/json' \
++      -d '{"title":"Manual helpline","kind":"community","contactEmail":"help@example.org"}'
++    curl -s -o /dev/null -w '%{http_code}\n' http://localhost:8787/api/resource \
++      -H 'Content-Type: application/json' -d '{"title":"Manual helpline","kind":"community","contactEmail":"nobody"}'
++    ```
++    **Expected:** the first answers `201` with `"contactEmail":"help@example.org"`
++    (also returned by `GET /api/resource/<id>` with the admin token and, once
++    approved, in `GET /api/resource` items); the second prints `400`.
+ 27. `curl -i http://localhost:8787/api/resource -H "Cookie: qg_admin=<value from step 19>"`
+     with `?status=pending`.
+     **Expected:** the cookie does not authorize the API; pending items stay
+diff --git a/test/e2e/pages.test.ts b/test/e2e/pages.test.ts
+index f33c55b..df92194 100644
+--- a/test/e2e/pages.test.ts
++++ b/test/e2e/pages.test.ts
+@@ -66,12 +66,15 @@ describe('submit form (no JavaScript)', () => {
+   it('shows every schema field with a label, marking required ones', async () => {
+     const page = await new HtmlClient(BASE_URL).get('/submit');
+     expect(page.status).toBe(200);
+-    for (const name of ['title', 'kind', 'location', 'link', 'description']) expect(page.labelFor(`field-${name}`).textContent.length).toBeGreaterThan(0);
++    for (const name of ['title', 'kind', 'location', 'link', 'description', 'contactEmail']) expect(page.labelFor(`field-${name}`).textContent.length).toBeGreaterThan(0);
+     expect(page.one('#field-title').getAttribute('required')).toBe('');
+     expect(page.one('#field-title').getAttribute('maxlength')).toBe('200');
+     expect(page.one('#field-location').hasAttribute('required')).toBe(false);
+     expect(page.one('#field-link').getAttribute('type')).toBe('url');
+     expect(page.one('#field-link').getAttribute('aria-describedby')).toBe('field-link-hint');
++    expect(page.one('#field-contactEmail').getAttribute('type')).toBe('email');
++    expect(page.one('#field-contactEmail').getAttribute('maxlength')).toBe('254');
++    expect(page.one('#field-contactEmail').hasAttribute('required')).toBe(false);
+     expect(page.one('form[aria-label="Submit a resource"]').getAttribute('method')).toBe('post');
+   });
+ 
+@@ -139,7 +142,7 @@ describe('admin review', () => {
+ 
+   it('approves a pending resource, which then appears in the public directory and its page', async () => {
+     const title = `Mixer ${word()}`;
+-    await submitThroughForm({ title, kind: 'business', location: 'Schenectady', link: 'https://example.org/mixer', description: 'Monthly networking' });
++    await submitThroughForm({ title, kind: 'business', location: 'Schenectady', link: 'https://example.org/mixer', description: 'Monthly networking', contactEmail: 'mixer@example.org' });
+     const admin = await signedInAdmin();
+     const queue = await admin.get('/admin');
+     expect(queue.one('nav[aria-label="Filter by status"] a[aria-current="page"]').textContent).toBe('Pending');
+@@ -161,6 +164,7 @@ describe('admin review', () => {
+     expect(detail.one('dl.details a').getAttribute('href')).toBe('https://example.org/mixer');
+     expect(detail.one('dl.details a').getAttribute('rel')).toContain('noopener');
+     expect(detail.text).toContain('Monthly networking');
++    expect(detail.one('dl.details a[href^="mailto:"]').getAttribute('href')).toBe('mailto:mixer@example.org');
+ 
+     const again = await admin.post('/admin', { id, intent: 'reject' });
+     expect(again.status).toBe(409);
+diff --git a/test/integration/application-d1.test.ts b/test/integration/application-d1.test.ts
+index b8e9485..3a57477 100644
+--- a/test/integration/application-d1.test.ts
++++ b/test/integration/application-d1.test.ts
+@@ -29,6 +29,26 @@ describe('Application on local D1 (workerd)', () => {
+     expect((await application().hub.handle(apiRequest('POST', `/api/resource/${record.id}/reject`, { token: env.ADMIN_TOKEN }))).status).toBe(409);
+   });
+ 
++  it('stores an optional contact email in D1 and returns it from submission, record and listing', async () => {
++    const word = unique();
++    const created = await application().hub.handle(
++      apiRequest('POST', '/api/resource', { json: { title: `Helpline ${word}`, kind: 'community', contactEmail: 'help@example.org' } }),
++    );
++    expect(created.status).toBe(201);
++    const record = (await created.json()) as { id: string; contactEmail: string };
++    expect(record.contactEmail).toBe('help@example.org');
++    expect((await application().hub.handle(apiRequest('POST', `/api/resource/${record.id}/approve`, { token: env.ADMIN_TOKEN }))).status).toBe(200);
++
++    const read = (await (await application().hub.handle(apiRequest('GET', `/api/resource/${record.id}`))).json()) as { contactEmail: string };
++    expect(read.contactEmail).toBe('help@example.org');
++    const listed = (await (await application().hub.handle(apiRequest('GET', `/api/resource?q=${word}`))).json()) as { items: { id: string; contactEmail: string }[] };
++    expect(listed.items).toEqual([expect.objectContaining({ id: record.id, contactEmail: 'help@example.org' })]);
++
++    const refused = await application().hub.handle(apiRequest('POST', '/api/resource', { json: { title: `Helpline ${word}`, kind: 'community', contactEmail: 'nobody' } }));
++    expect(refused.status).toBe(400);
++    expect(await refused.json()).toMatchObject({ error: 'validation', details: [{ path: '/contactEmail', keyword: 'format' }] });
++  });
++
+   it('stores the row in the layout and with the search text the adapter needs', async () => {
+     const word = unique();
+     const resource = await application().directory.submit({ title: `Shelter ${word}`, kind: 'housing', description: 'Emergency BEDS' });
+diff --git a/test/unit/domain.test.ts b/test/unit/domain.test.ts
+index 08b4129..49c92c6 100644
+--- a/test/unit/domain.test.ts
++++ b/test/unit/domain.test.ts
+@@ -36,7 +36,7 @@ describe('ResourceKind', () => {
+ 
+ describe('Resource', () => {
+   it('reads a hub record into a serializable view', () => {
+-    const view = Resource.fromRecord(record({ title: 'Clinic', kind: 'medical', location: 'Albany, NY', link: 'https://example.org', description: 'Walk-in' })).toView();
++    const view = Resource.fromRecord(record({ title: 'Clinic', kind: 'medical', location: 'Albany, NY', link: 'https://example.org', description: 'Walk-in', contactEmail: 'help@example.org' })).toView();
+     expect(view).toEqual({
+       id: '00000000-0000-4000-8000-000000000001',
+       title: 'Clinic',
+@@ -45,6 +45,7 @@ describe('Resource', () => {
+       location: 'Albany, NY',
+       link: 'https://example.org',
+       description: 'Walk-in',
++      contactEmail: 'help@example.org',
+       status: 'approved',
+       createdAt: '2026-12-01T12:00:00.000Z',
+       updatedAt: '2026-12-01T12:00:00.000Z',
+@@ -57,6 +58,7 @@ describe('Resource', () => {
+     expect(view).not.toHaveProperty('location');
+     expect(view).not.toHaveProperty('link');
+     expect(view).not.toHaveProperty('description');
++    expect(view).not.toHaveProperty('contactEmail');
+   });
+ 
+   it('knows whether it is still pending', () => {
+diff --git a/test/unit/resource-form.test.ts b/test/unit/resource-form.test.ts
+index 178ff52..c58785e 100644
+--- a/test/unit/resource-form.test.ts
++++ b/test/unit/resource-form.test.ts
+@@ -17,12 +17,13 @@ const issuesFor = (body: unknown) => {
+ describe('ResourceForm fields', () => {
+   it('has one field per schema property, required and limits from the schema', () => {
+     const fields = ResourceForm.fields();
+-    expect(fields.map((field) => field.name)).toEqual(['title', 'kind', 'location', 'link', 'description']);
++    expect(fields.map((field) => field.name)).toEqual(['title', 'kind', 'location', 'link', 'description', 'contactEmail']);
+     expect(ResourceForm.field('title')).toMatchObject({ required: true, minLength: 3, maxLength: 200, control: 'text' });
+     expect(ResourceForm.field('kind')).toMatchObject({ required: true, control: 'select' });
+     expect(ResourceForm.field('kind')?.options?.map((option) => option.value)).toContain('housing');
+     expect(ResourceForm.field('link')).toMatchObject({ required: false, control: 'url', maxLength: 2048, pattern: 'https://.*' });
+     expect(ResourceForm.field('description')).toMatchObject({ required: false, control: 'textarea', maxLength: 5000 });
++    expect(ResourceForm.field('contactEmail')).toMatchObject({ required: false, control: 'email', maxLength: 254 });
+     expect(ResourceForm.field('status')).toBeUndefined();
+   });
+ });
+@@ -43,12 +44,13 @@ describe('ResourceForm.toSubmission', () => {
+ 
+   it('produces bodies the contract schema accepts', () => {
+     expect(issuesFor(ResourceForm.toSubmission(formOf({ title: 'Clinic', kind: 'medical', link: 'https://example.org/a' })))).toEqual([]);
++    expect(issuesFor(ResourceForm.toSubmission(formOf({ title: 'Clinic', kind: 'medical', contactEmail: ' help@example.org ' })))).toEqual([]);
+   });
+ });
+ 
+ describe('ResourceForm.valuesOf', () => {
+   it('returns every field, untrimmed, empty when missing', () => {
+-    expect(ResourceForm.valuesOf(formOf({ title: ' ab ' }))).toEqual({ title: ' ab ', kind: '', location: '', link: '', description: '' });
++    expect(ResourceForm.valuesOf(formOf({ title: ' ab ' }))).toEqual({ title: ' ab ', kind: '', location: '', link: '', description: '', contactEmail: '' });
+   });
+ });
+ 
+@@ -68,6 +70,19 @@ describe('ResourceForm.errorsOf', () => {
+     expect(ResourceForm.errorsOf(issuesFor({ title: 'x'.repeat(201), kind: 'event' }))).toEqual({ title: 'Title must be at most 200 characters.' });
+   });
+ 
++  it('explains a malformed web address and a malformed contact email', () => {
++    expect(ResourceForm.errorsOf(issuesFor({ title: 'Clinic', kind: 'event', link: 'https://exa mple.org' }))).toEqual({
++      link: 'Link must be a full web address, like https://example.org.',
++    });
++    expect(ResourceForm.errorsOf(issuesFor({ title: 'Clinic', kind: 'event', contactEmail: 'help-at-example.org' }))).toEqual({
++      contactEmail: 'Contact email must be an email address, like name@example.org.',
++    });
++  });
++
++  it('falls back to a generic sentence for a format failure on a field without a format', () => {
++    expect(ResourceForm.errorsOf([{ path: '/title', keyword: 'format', message: 'bad' }])).toEqual({ title: 'Title is not valid.' });
++  });
++
+   it('puts issues about unknown fields under form, using the hub message', () => {
+     const errors = ResourceForm.errorsOf([{ path: '/status', keyword: 'additionalProperties', message: '"status" is not an allowed field.' }]);
+     expect(errors).toEqual({ form: '"status" is not an allowed field.' });
+diff --git a/vendor/hub-framework/aggregates/resource/resource.schema.json b/vendor/hub-framework/aggregates/resource/resource.schema.json
+index 12a0888..1fa287c 100644
+--- a/vendor/hub-framework/aggregates/resource/resource.schema.json
++++ b/vendor/hub-framework/aggregates/resource/resource.schema.json
+@@ -14,6 +14,7 @@
+     },
+     "location": { "type": "string", "maxLength": 200 },
+     "link": { "type": "string", "format": "uri", "pattern": "^https://", "maxLength": 2048 },
+-    "description": { "type": "string", "maxLength": 5000 }
++    "description": { "type": "string", "maxLength": 5000 },
++    "contactEmail": { "type": "string", "format": "email", "maxLength": 254 }
+   }
+ }
+diff --git a/vendor/hub-framework/edge/test/support/hub-contract.ts b/vendor/hub-framework/edge/test/support/hub-contract.ts
+index b3ab49b..719d521 100644
+--- a/vendor/hub-framework/edge/test/support/hub-contract.ts
++++ b/vendor/hub-framework/edge/test/support/hub-contract.ts
+@@ -34,6 +34,20 @@ export function describeHubContract(name: string, makeHub: () => Promise<Hub> |
+       expect((await hub.handle(request('GET', `/api/resource/${id}`, { token: ADMIN_TOKEN }))).status).toBe(200);
+     });
+ 
++    it('returns an optional contact email from the submission, the record and listings', async () => {
++      const hub = await makeHub();
++      const created = await hub.handle(request('POST', '/api/resource', { json: { title: 'Youth helpline', kind: 'community', contactEmail: 'help@example.org' } }));
++      expect(created.status).toBe(201);
++      const id = (await json(created))['id'] as string;
++      expect(await json(await hub.handle(request('GET', `/api/resource/${id}`, { token: ADMIN_TOKEN })))).toMatchObject({ id, contactEmail: 'help@example.org' });
++      expect((await json(await hub.handle(request('GET', '/api/resource?status=pending', { token: ADMIN_TOKEN }))))['items']).toContainEqual(
++        expect.objectContaining({ id, contactEmail: 'help@example.org' }),
++      );
++      await hub.handle(request('POST', `/api/resource/${id}/approve`, { token: ADMIN_TOKEN }));
++      expect(await json(await hub.handle(request('GET', `/api/resource/${id}`)))).toMatchObject({ contactEmail: 'help@example.org' });
++      expect((await json(await hub.handle(request('GET', '/api/resource'))))['items']).toContainEqual(expect.objectContaining({ id, contactEmail: 'help@example.org' }));
++    });
++
+     it.each([
+       ['missing title', { kind: 'medical' }],
+       ['title too short', { title: 'ab', kind: 'medical' }],
+@@ -41,6 +55,9 @@ export function describeHubContract(name: string, makeHub: () => Promise<Hub> |
+       ['http link', { title: 'Something', kind: 'event', link: 'http://example.org' }],
+       ['member-set status', { title: 'Something', kind: 'event', status: 'approved' }],
+       ['member-set id', { title: 'Something', kind: 'event', id: '00000000-0000-0000-0000-000000000000' }],
++      ['contact email that is not a string', { title: 'Something', kind: 'event', contactEmail: 42 }],
++      ['contact email that is not an email address', { title: 'Something', kind: 'event', contactEmail: 'help-at-example.org' }],
++      ['contact email over 254 characters', { title: 'Something', kind: 'event', contactEmail: `${'a'.repeat(64)}@${'b'.repeat(63)}.${'c'.repeat(63)}.${'d'.repeat(58)}.org` }],
+       ['array body', [1, 2]],
+     ])('refuses a submission with %s', async (_label, payload) => {
+       const hub = await makeHub();
+diff --git a/vendor/hub-framework/edge/test/unit/schema-validator.test.ts b/vendor/hub-framework/edge/test/unit/schema-validator.test.ts
+index b5b8a62..4b22584 100644
+--- a/vendor/hub-framework/edge/test/unit/schema-validator.test.ts
++++ b/vendor/hub-framework/edge/test/unit/schema-validator.test.ts
+@@ -29,6 +29,19 @@ describe('CfWorkerSchemaValidator with the Resource schema', () => {
+     expect(issuesOf({ title: 'x'.repeat(201), kind: 'event' })[0]?.message).toContain('at most 200');
+   });
+ 
++  it('accepts an optional contact email and refuses one that is not a string, not an email or too long', () => {
++    expect(validator.validate({ title: 'Abc', kind: 'event', contactEmail: 'help@example.org' }).valid).toBe(true);
++    expect(issuesOf({ title: 'Abc', kind: 'event', contactEmail: 'not-an-email' })).toEqual([
++      { path: '/contactEmail', keyword: 'format', message: '"contactEmail" must be a valid email.' },
++    ]);
++    expect(issuesOf({ title: 'Abc', kind: 'event', contactEmail: 42 })[0]).toMatchObject({ path: '/contactEmail', keyword: 'type' });
++    const tooLong = `${'a'.repeat(64)}@${'b'.repeat(63)}.${'c'.repeat(63)}.${'d'.repeat(58)}.org`;
++    expect(tooLong).toHaveLength(255);
++    expect(issuesOf({ title: 'Abc', kind: 'event', contactEmail: tooLong })).toEqual([
++      { path: '/contactEmail', keyword: 'maxLength', message: '"contactEmail" must be at most 254 characters long.' },
++    ]);
++  });
++
+   it('names fields a member may not set, without duplicate entries', () => {
+     expect(issuesOf({ title: 'abc', kind: 'event', status: 'approved', id: 'x' })).toEqual([
+       { path: '/status', keyword: 'additionalProperties', message: '"status" is not an allowed field.' },

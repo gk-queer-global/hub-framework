@@ -1,0 +1,80 @@
+# building reference
+# starting reference on port 0
+# running hidden cases, then original cases
+# running reference own tests
+# building reference
+# starting reference on port 0
+# running hidden cases, then original cases
+# running reference own tests
+HOLDS reference solution of add-endpoint
+  ok  every hidden case passes: 1/1 passed 
+  ok  every original passes: 9/9 passed 
+HOLDS baseline of add-endpoint on stack reference
+  ok  builds: build succeeded
+  ok  every hidden case fails: 1/1 failed
+  ok  originals fail only where declared: failing: [], declared: []
+  ok  own tests as declared: own tests pass, declared pass
+# building reference
+# starting reference on port 0
+# running hidden cases, then original cases
+# running reference own tests
+# building reference
+# starting reference on port 0
+# running hidden cases, then original cases
+# running reference own tests
+HOLDS reference solution of add-field
+  ok  every hidden case passes: 2/2 passed 
+  ok  every original passes: 9/9 passed 
+HOLDS baseline of add-field on stack reference
+  ok  builds: build succeeded
+  ok  every hidden case fails: 2/2 failed
+  ok  originals fail only where declared: failing: [], declared: []
+  ok  own tests as declared: own tests pass, declared pass
+# building reference
+# starting reference on port 0
+# running hidden cases, then original cases
+# running reference own tests
+# building reference
+# starting reference on port 0
+# running hidden cases, then original cases
+# running reference own tests
+HOLDS reference solution of add-filter
+  ok  every hidden case passes: 1/1 passed 
+  ok  every original passes: 9/9 passed 
+HOLDS baseline of add-filter on stack reference
+  ok  builds: build succeeded
+  ok  every hidden case fails: 1/1 failed
+  ok  originals fail only where declared: failing: [], declared: []
+  ok  own tests as declared: own tests pass, declared pass
+# building reference
+# starting reference on port 0
+# running hidden cases, then original cases
+# running reference own tests
+# building reference
+# starting reference on port 0
+# running hidden cases, then original cases
+# running reference own tests
+HOLDS reference solution of fix-bug
+  ok  every hidden case passes: 1/1 passed 
+  ok  every original passes: 9/9 passed 
+HOLDS baseline of fix-bug on stack reference
+  ok  builds: build succeeded
+  ok  every hidden case fails: 1/1 failed
+  ok  originals fail only where declared: failing: [08-search-and-filter.yaml], declared: [08-search-and-filter.yaml]
+  ok  own tests as declared: own tests pass, declared pass
+# building reference
+# starting reference on port 0
+# running hidden cases, then original cases
+# running reference own tests
+# building reference
+# starting reference on port 0
+# running hidden cases, then original cases
+# running reference own tests
+HOLDS reference solution of tighten-validation
+  ok  every hidden case passes: 2/2 passed 
+  ok  every original passes: 9/9 passed 
+HOLDS baseline of tighten-validation on stack reference
+  ok  builds: build succeeded
+  ok  every hidden case fails: 2/2 failed
+  ok  originals fail only where declared: failing: [], declared: []
+  ok  own tests as declared: own tests pass, declared pass

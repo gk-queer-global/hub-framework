@@ -1,0 +1,35 @@
+{
+  "name": "@queerglobal/stack-eval",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "autocannon": "^9.0.0",
+    "hdr-histogram-js": "^3.0.1",
+    "yaml": "^2.9.1"
+  },
+  "devDependencies": {
+    "@types/autocannon": "^7.12.7",
+    "@types/node": "^22.20.8",
+    "typescript": "^5.9.3"
+  },
+  "description": "Measures two or more implementations (stacks) of the same app identically: parity, latency, cold start, memory, size, security, setup time, maintenance surface and test suites.",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "bin": {
+    "stack-eval": "bin/stack-eval.ts"
+  },
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "node --test \"test/unit/**/*.test.ts\" \"test/integration/**/*.test.ts\"",
+    "test:unit": "node --test \"test/unit/**/*.test.ts\"",
+    "test:integration": "node --test \"test/integration/**/*.test.ts\"",
+    "test:e2e": "node --test --test-concurrency=1 \"test/e2e/**/*.test.ts\"",
+    "eval": "node bin/stack-eval.ts"
+  }
+}

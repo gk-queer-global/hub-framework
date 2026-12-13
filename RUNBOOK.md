@@ -34,8 +34,10 @@ cd example/recipe-app && PYTHON_HANDLER_URL=http://localhost:5000 go run .   # :
 Test suites:
 
 ```sh
-go build ./... && go vet ./... && go test ./... -count=1               # Go unit + integration
-(cd integrations/python && python -m unittest discover -s tests -v)    # Python unit
+go build ./... && go vet ./... && go test -race ./... -count=1         # Go unit + integration
+(cd integrations/python && python -W error::DeprecationWarning -m unittest discover -s tests -v)  # Python unit + integration
+govulncheck ./...                                                       # reachable Go vulnerabilities
+pip-audit -r integrations/python/requirements.txt                       # Python dependency vulnerabilities
 python -m unittest discover -s scripts/tests -v                        # deploy script integration
 shellcheck scripts/*.sh
 ```
@@ -46,12 +48,14 @@ shellcheck scripts/*.sh
 
 | Job | Layer | Proves |
 |---|---|---|
-| `go` | unit + integration | `go build`, `go vet`, `go test ./...` across the framework and the recipe app |
-| `python` | unit | handler loader, request handler and start-up tests |
+| `go (1.26.x)`, `go (1.27.x)` | unit + integration | `gofmt`, `go build`, `go vet`, `go test -race ./...` on both supported Go releases (1.26 is the `go` line in `go.mod`, 1.27 the `toolchain` line) |
+| `govulncheck` | security | no known Go vulnerability is reachable from the hub's code |
+| `python (3.12/3.13/3.14)` | unit + integration | request validator, handler loader, request handler (Flask test client) and start-up tests, with deprecation warnings treated as failures |
+| `pip-audit` | security | no known vulnerability in the pinned Python handler packages |
 | `deploy script` | integration | `shellcheck` plus `scripts/railway-wait-deployment.sh` against a fake Railway API (success, failure, crash, stale deployment, timeout, auth) |
 | `docker compose smoke test` | end to end | both images build, `docker compose up --wait` turns both healthchecks green, `GET :8080/health` returns 200, and `GET :5000/health` lists `exampleTaskPython` |
 
-A pull request is mergeable only when all four jobs are green.
+A pull request is mergeable only when every job is green.
 
 ## 3. How deploys work
 
@@ -114,6 +118,24 @@ Set `HUB=http://localhost:8080` and `PY=http://localhost:5000` locally. On stagi
      -d '{"Handler":"exampleTaskPython","Request":{"ApiName":"a","ServiceName":"s","Method":"POST","URL":"http://x/y","InternalPath":"/y","RequestMeta":{}}}'
    ```
    Expect `400` and `'Proto' is a required property`.
+
+### Toolchain and dependencies (after any Go, Python or base image upgrade)
+
+Run from the repository root in WSL (zsh). Each step names what to expect.
+
+1. `go version`. Expect `go1.27.x` (the `toolchain` line in `go.mod`; Go downloads it if your local Go is older).
+2. `GOTOOLCHAIN=go1.26.12 go test ./... -count=1`. Expect every package `ok`: the minimum supported release still builds the hub.
+3. `go install golang.org/x/vuln/cmd/govulncheck@latest && govulncheck ./...`. Expect `No vulnerabilities found.`
+4. `python3 -m venv /tmp/hub-venv && /tmp/hub-venv/bin/pip install -r integrations/python/requirements.txt pip-audit && /tmp/hub-venv/bin/pip-audit -r integrations/python/requirements.txt`. Expect `No known vulnerabilities found`.
+5. `docker compose build --pull`. Expect both images to build from `golang:1.27.5-alpine3.25`, `alpine:3.25` and `python:3.13-slim`.
+
+### Slow clients (hub-app)
+
+1. With the stack up, run:
+   ```sh
+   python3 -c 'import socket,time;s=socket.create_connection(("localhost",8080));s.sendall(b"GET /health HTTP/1.1\r\nHost: x\r\n");t=time.time();s.settimeout(30);s.recv(1);print(round(time.time()-t))'
+   ```
+   Expect `10`: the hub drops a client that hasn't finished its headers after 10 seconds.
 
 ### Both together
 

@@ -1,0 +1,107 @@
+diff --git a/test/integration/application-d1.test.ts b/test/integration/application-d1.test.ts
+index b8e9485..4fc88b2 100644
+--- a/test/integration/application-d1.test.ts
++++ b/test/integration/application-d1.test.ts
+@@ -52,6 +52,20 @@ describe('Application on local D1 (workerd)', () => {
+     expect(viaApi.status).toBe('rejected');
+   });
+ 
++  it('searches several words on D1 as "contains every word", through the API and the directory', async () => {
++    const word = unique();
++    const { directory } = application();
++    const soccer = await directory.submit({ title: `Youth soccer league ${word}`, kind: 'community' });
++    const family = await directory.submit({ title: `Family shelter ${word}`, kind: 'housing' });
++    const youthShelter = await directory.submit({ title: `Night ${word}`, kind: 'housing', description: 'A SHELTER for youth' });
++    for (const resource of [soccer, family, youthShelter]) await directory.decide(resource.id, Decision.APPROVE, Principal.admin());
++
++    const viaApi = (await (await application().hub.handle(apiRequest('GET', `/api/resource?q=youth%20shelter%20${word}`))).json()) as { items: { id: string }[]; total: number };
++    expect(viaApi).toMatchObject({ total: 1, items: [{ id: youthShelter.id }] });
++    const viaDirectory = await application().directory.search(new URLSearchParams(`q=${word} youth`));
++    expect(viaDirectory.items.map((resource) => resource.id)).toEqual([youthShelter.id, soccer.id]);
++  });
++
+   it('keeps concurrent page decisions consistent (optimistic locking in D1)', async () => {
+     const resource = await application().directory.submit({ title: `Race ${unique()}`, kind: 'event' });
+     const outcomes = await Promise.allSettled(
+diff --git a/vendor/hub-framework/edge/src/persistence/d1/d1-aggregate-repository.ts b/vendor/hub-framework/edge/src/persistence/d1/d1-aggregate-repository.ts
+index ae40c57..8e6a114 100644
+--- a/vendor/hub-framework/edge/src/persistence/d1/d1-aggregate-repository.ts
++++ b/vendor/hub-framework/edge/src/persistence/d1/d1-aggregate-repository.ts
+@@ -60,19 +60,7 @@ export class D1AggregateRepository implements AggregateRepository {
+   }
+ 
+   async list(query: ListQuery): Promise<Page> {
+-    const conditions = ['status = ?'];
+-    const values: unknown[] = [query.status];
+-    for (const [field, value] of query.filters) {
+-      conditions.push(`${bodyFieldExpression(field)} = ?`);
+-      values.push(value);
+-    }
+-    const wordConditions: string[] = [];
+-    for (const word of query.words) {
+-      wordConditions.push('instr(search_text, ?) > 0');
+-      values.push(word);
+-    }
+-    if (wordConditions.length > 0) conditions.push(`(${wordConditions.join(' OR ')})`);
+-    const where = conditions.join(' AND ');
++    const { where, values } = this.#where(query);
+     const [count, rows] = await this.db.batch<Record<string, unknown>>([
+       this.db.prepare(`SELECT COUNT(*) AS total FROM ${this.#table} WHERE ${where}`).bind(...values),
+       this.db.prepare(`SELECT ${COLUMNS} FROM ${this.#table} WHERE ${where} ORDER BY seq DESC LIMIT ? OFFSET ?`).bind(...values, query.limit, query.offset),
+@@ -89,6 +77,25 @@ export class D1AggregateRepository implements AggregateRepository {
+     return (result.meta.changes ?? 0) === 1;
+   }
+ 
++  /**
++   * The WHERE clause for a list query and its bound values. Every condition
++   * must hold: the status, each filter and each search word on its own, so a
++   * record matches only when its projection contains every word.
++   */
++  #where(query: ListQuery): { readonly where: string; readonly values: readonly unknown[] } {
++    const conditions = ['status = ?'];
++    const values: unknown[] = [query.status];
++    for (const [field, value] of query.filters) {
++      conditions.push(`${bodyFieldExpression(field)} = ?`);
++      values.push(value);
++    }
++    for (const word of query.words) {
++      conditions.push('instr(search_text, ?) > 0');
++      values.push(word);
++    }
++    return { where: conditions.join(' AND '), values };
++  }
++
+   #toRecord(row: RecordRow): AggregateRecord {
+     return new AggregateRecord({
+       id: row.id,
+diff --git a/vendor/hub-framework/edge/test/support/repository-contract.ts b/vendor/hub-framework/edge/test/support/repository-contract.ts
+index c4352f1..8649bc0 100644
+--- a/vendor/hub-framework/edge/test/support/repository-contract.ts
++++ b/vendor/hub-framework/edge/test/support/repository-contract.ts
+@@ -63,6 +63,26 @@ export function describeRepositoryContract(name: string, makeRepository: () => P
+       expect(substring.items.map((item) => item.id).sort()).toEqual(['f1', 'f3']);
+     });
+ 
++    it('excludes records that contain only some of the words, from the items and from the total', async () => {
++      const repository = await makeRepository();
++      const items = [
++        record('m1', 'approved', { title: 'Youth soccer league', kind: 'community' }),
++        record('m2', 'approved', { title: 'Family shelter', kind: 'housing' }),
++        record('m3', 'approved', { title: 'Youth shelter', kind: 'housing', description: 'Overnight beds' }),
++        record('m4', 'approved', { title: 'Shelter for youth', kind: 'community', description: 'Overnight drop-in' }),
++      ];
++      for (const item of items) await repository.insert(item, search(item.body));
++      const both = await repository.list(new ListQuery({ status: 'approved', words: ['youth', 'shelter'] }));
++      expect(both.items.map((item) => item.id)).toEqual(['m4', 'm3']);
++      expect(both.total).toBe(2);
++      const threeWords = await repository.list(new ListQuery({ status: 'approved', words: ['youth', 'shelter', 'beds'] }));
++      expect(threeWords.items.map((item) => item.id)).toEqual(['m3']);
++      expect(threeWords.total).toBe(1);
++      const withFilter = await repository.list(new ListQuery({ status: 'approved', filters: new Map([['kind', 'community']]), words: ['youth', 'shelter'] }));
++      expect(withFilter.items.map((item) => item.id)).toEqual(['m4']);
++      expect(withFilter.total).toBe(1);
++    });
++
+     it('treats search words as text, not as SQL or LIKE patterns', async () => {
+       const repository = await makeRepository();
+       const item = record('w1', 'approved', { title: 'Plain title', kind: 'event' });

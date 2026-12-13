@@ -2,6 +2,7 @@ package entity
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -93,8 +94,9 @@ func (hub *Hub) HandleRequest(r *http.Request) (ServiceResponse, error) {
 
 	request, err := GetRequestFromHttp(r)
 	if err != nil {
-		hub.logger.Err(err).Str("apiName", request.ApiName).
-			Str("serviceName", request.ServiceName).
+		// request is nil here, so log only what the raw HTTP request carries.
+		hub.logger.Err(err).Str("path", r.URL.Path).
+			Str("method", r.Method).
 			Msg("failed to build service request")
 		span.RecordError(err)
 		span.SetStatus(codes.Error, "failed to build service request")
@@ -148,16 +150,16 @@ func (hub *Hub) executeServiceRequest(ctx context.Context, request ServiceReques
 	service, ok := hub.GetService(request.GetAPIName(), request.GetServiceName())
 	if !ok {
 		err := fmt.Errorf("service %s not found %w", request.GetServiceName(), domainerr.ErrServiceNotFound)
-		hub.logger.Err(err).Str("apiName", request.GetAPIName()).Str("serviceName", request.GetServiceName()).Msg("service not found")
-		response.ResponseMeta.SetStatusCode(http.StatusNotFound)
-
-		localSpan.RecordError(err)
+		hub.logger.Debug().Err(err).Str("apiName", request.GetAPIName()).Str("serviceName", request.GetServiceName()).Msg("service not found")
 		localSpan.SetStatus(codes.Error, "service not found")
-
-		return response, err
+		return NewResponseError(http.StatusNotFound, "not_found", nil).Response()
 	}
 
 	if err := service.DoRequest(ctx, request); err != nil {
+		if errorResponse, handled := hub.responseForError(service, err); handled {
+			localSpan.SetAttributes(attribute.Int("http.status_code", errorResponse.GetResponseMeta().GetStatusCode()))
+			return errorResponse, nil
+		}
 		hub.logger.Err(err).Str("apiName", request.GetAPIName()).Str("serviceName", request.GetServiceName()).Msg("failed to execute service request")
 		response.ResponseMeta.SetStatusCode(http.StatusInternalServerError)
 
@@ -168,6 +170,32 @@ func (hub *Hub) executeServiceRequest(ctx context.Context, request ServiceReques
 	}
 
 	return request.GetResponse(), nil
+}
+
+// responseForError turns errors that describe a client-facing outcome into a
+// response: a ResponseError raised by a task or target, or a method the
+// service has no handler for (405 with an Allow header). Any other error is
+// left to the caller, which answers 500 without exposing the cause.
+func (hub *Hub) responseForError(service *Service, err error) (ServiceResponse, bool) {
+	if responseErr, ok := AsResponseError(err); ok {
+		hub.logger.Debug().Err(err).Int("status", responseErr.Status).Msg("request answered early")
+		response, renderErr := responseErr.Response()
+		if renderErr != nil {
+			hub.logger.Err(renderErr).Msg("failed to render error response")
+			return nil, false
+		}
+		return response, true
+	}
+	if errors.Is(err, ErrMethodNotConfigured) {
+		response, renderErr := NewResponseError(http.StatusMethodNotAllowed, "method_not_allowed", nil).
+			WithHeader("Allow", service.AllowedMethods()).
+			Response()
+		if renderErr != nil {
+			return nil, false
+		}
+		return response, true
+	}
+	return nil, false
 }
 
 // SetLogger sets the logger for the Hub.

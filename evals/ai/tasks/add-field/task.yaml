@@ -1,0 +1,45 @@
+id: add-field
+title: Add an optional contact email to resources
+prompt: |
+  Members who submit a resource want to leave an email address that people can use to reach the
+  organisation behind it. Add an optional field `contactEmail` to resources.
+
+  Behaviour of the HTTP API:
+
+  - `POST /api/resource` accepts an optional `contactEmail`: a string that is a valid email address,
+    at most 254 characters long. A submission without it works exactly as before.
+  - A `contactEmail` that is not a string, not a valid email address, or longer than 254 characters
+    is refused like any other invalid field: `400` with `{"error": "validation", "details": [...]}`
+    (at least one entry in `details`).
+  - The stored value is returned wherever the resource is returned: in the `201` response to the
+    submission, from `GET /api/resource/{id}`, and in the items of `GET /api/resource` listings.
+  - Everything else (moderation, visibility, search, the other fields' rules) is unchanged.
+
+  Done when a resource submitted with `"contactEmail": "help@example.org"` comes back with that
+  value from all three places above, invalid values are refused with `400`, and every existing test
+  still passes.
+hints:
+  a: |
+    - Submission schema: `aggregates/resource/resource.schema.json` (the shared contract schema; the hub
+      reads it through `apps/queerglobal/hubconfig/schemas/schemas.yaml` and validates `POST` bodies with
+      the `JSONSchemaValidator` step in `apps/queerglobal/hubconfig/aggregates/resource.yaml`).
+    - Domain: `apps/queerglobal/internal/resource` (`submission.go` validates, `resource.go` holds the
+      aggregate and its snapshot).
+    - Storage: `apps/queerglobal/internal/store/repository.go`. JSON in and out: `apps/queerglobal/internal/httpapi`
+      (`view.go`, `target.go`).
+  b: |
+    - Submission schema: `vendor/hub-framework/aggregates/resource/resource.schema.json` (the shared
+      contract schema; `app/domain/resource-schema.ts` imports it and the hub validates `POST` bodies with it).
+    - The API is served by the hub library in `vendor/hub-framework/edge/src` (validation in `validation/`,
+      records in `domain/aggregate-record.ts`, D1 storage in `persistence/d1/`), wired in
+      `app/server/application.server.ts` with the descriptor `aggregates/resource.aggregate.yaml`.
+    - The submit page builds its form from the same schema (`app/domain/resource-form.ts`); only the
+      HTTP API is graded.
+hiddenCases: cases
+notes: |
+  Both stacks validate POST bodies against the same shared schema file before their own code runs,
+  so the natural change is the schema plus whatever each stack keeps per field (Go: domain value,
+  storage record and views; B: nothing per field in the hub, records are schema-driven JSON).
+  B may therefore be cheaper; that is a real property of the stack, not unfairness in the task.
+  Every hidden case starts with a valid submission so it fails on the unmodified workspace, where
+  the schema refuses the unknown field.

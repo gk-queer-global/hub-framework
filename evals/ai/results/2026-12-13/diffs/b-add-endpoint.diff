@@ -1,0 +1,1380 @@
+diff --git a/README.md b/README.md
+index e96ff79..739dec8 100644
+--- a/README.md
++++ b/README.md
+@@ -26,7 +26,8 @@ npx wrangler dev --port 8787      # or: npm start (build + dev)
+ ```
+ 
+ - Pages: http://localhost:8787/ (directory), `/submit`, `/admin` (token from `.dev.vars`)
+-- API: `/health`, `/api/resource`, `/api/resource/:id`, `/api/resource/:id/approve|reject`
++- API: `/health`, `/api/resource`, `/api/resource/:id`, `/api/resource/:id/approve|reject`,
++  `/api/resource/stats` (approved count and approved per kind; `pending` too with the admin token)
+ - `npm run dev` runs the Vite dev server with hot reload on the same Worker runtime.
+ 
+ ## Tests
+@@ -36,7 +37,7 @@ npx wrangler dev --port 8787      # or: npm start (build + dev)
+ | Types | `npm run typecheck` | `tsc` over the app, the Worker and all tests |
+ | Unit | `npm run test:unit` | domain, form errors, admin sessions, error mapping and wiring on an in-memory repository (Node) |
+ | Integration | `npm run test:integration` | migrations and the full app on local D1 inside workerd (`@cloudflare/vitest-plugin`) |
+-| End-to-end | `npm run test:e2e` | builds, migrates a fresh local D1, starts `wrangler dev`, runs the 9 conformance cases (fails on any failure), then HTML-level page flows |
++| End-to-end | `npm run test:e2e` | builds, migrates a fresh local D1, starts `wrangler dev`, runs the 9 conformance cases (fails on any failure), then HTML-level page flows and the stats API |
+ | Browser | `npm run test:browser` | Playwright + axe in Chromium. Runs in CI. Needs `npx playwright install chromium` locally |
+ 
+ CI (`.github/workflows/ci.yml`) runs every layer on each pull request.
+diff --git a/aggregates/resource.aggregate.yaml b/aggregates/resource.aggregate.yaml
+index 158a761..ee0d125 100644
+--- a/aggregates/resource.aggregate.yaml
++++ b/aggregates/resource.aggregate.yaml
+@@ -19,6 +19,11 @@ spec:
+   query:
+     search: [title, description]
+     filters: [kind]
++  # GET /api/resource/stats: approved for everyone, pending for admins only,
++  # and approved resources per kind (every kind of the schema, 0 when none).
++  statistics:
++    states: [approved, pending]
++    breakdowns: [kind]
+   handlers:
+     - methods: [GET, POST]
+       inbound:
+diff --git a/docs/manual-test-steps.md b/docs/manual-test-steps.md
+index 1d25ef3..c4e9181 100644
+--- a/docs/manual-test-steps.md
++++ b/docs/manual-test-steps.md
+@@ -127,22 +127,30 @@ first deploy, with JavaScript both on and off.
+     with `?status=pending`.
+     **Expected:** the cookie does not authorize the API; pending items stay
+     hidden unless `Authorization: Bearer <token>` is sent.
++28. `curl -i http://localhost:8787/api/resource/stats`, then the same with
++    `-H "Authorization: Bearer local-admin-token-change-me"`, then with a
++    wrong token.
++    **Expected:** `200` every time. `approved` equals the number of resources
++    the directory lists; `byKind` names all seven kinds (`medical` to
++    `community`), shows `0` for kinds with no approved resource, and adds up
++    to `approved`. Only the call with the right token has `pending`, equal to
++    the number of items under the "Pending" tab. Rejected items count nowhere.
+ 
+ ## Accessibility spot checks
+ 
+-28. Zoom to 200% and use a 320 px wide window.
++29. Zoom to 200% and use a 320 px wide window.
+     **Expected:** no horizontal scrolling, nothing cut off.
+-29. With a screen reader (VoiceOver or NVDA), submit the invalid form in
++30. With a screen reader (VoiceOver or NVDA), submit the invalid form in
+     step 12.
+     **Expected:** the error box is announced; each field announces its error.
+-30. Search in the directory with a screen reader running.
++31. Search in the directory with a screen reader running.
+     **Expected:** the result count is announced (it is a polite live region).
+ 
+ ## What is automated
+ 
+-- Steps 3, 5–9, 11–12, 14, 16–23, 25–27: `npm run test:e2e` (HTML-level, against
++- Steps 3, 5–9, 11–12, 14, 16–23, 25–28: `npm run test:e2e` (HTML-level, against
+   `wrangler dev` and local D1) plus the conformance suite.
+ - Steps 4, 12–13 (with JavaScript), 14, 16, 21 and axe WCAG 2.1 AA scans:
+   `npm run test:browser` (Playwright, CI only; not run where this was built).
+-- Steps 10, 15, 24, 28–30 are manual only, or covered at a lower level
++- Steps 10, 15, 24, 29–31 are manual only, or covered at a lower level
+   (step 24 in the integration tests, step 10 in unit tests).
+diff --git a/test/e2e/api.test.ts b/test/e2e/api.test.ts
+new file mode 100644
+index 0000000..92ff1e9
+--- /dev/null
++++ b/test/e2e/api.test.ts
+@@ -0,0 +1,62 @@
++import { randomUUID } from 'node:crypto';
++import { beforeAll, describe, expect, it } from 'vitest';
++
++const BASE_URL = process.env['E2E_BASE_URL'] ?? 'http://localhost:8787';
++const ADMIN_TOKEN = process.env['ADMIN_TOKEN'] ?? '';
++const KINDS = ['medical', 'financial', 'business', 'event', 'legal', 'housing', 'community'];
++
++interface Stats {
++  readonly approved: number;
++  readonly pending?: number;
++  readonly byKind: Readonly<Record<string, number>>;
++}
++
++/** One JSON API call against the running Worker. */
++async function api(method: string, path: string, init: { json?: unknown; token?: string } = {}): Promise<Response> {
++  const headers = new Headers();
++  if (init.token !== undefined) headers.set('Authorization', `Bearer ${init.token}`);
++  if (init.json !== undefined) headers.set('Content-Type', 'application/json');
++  return fetch(`${BASE_URL}${path}`, { method, headers, ...(init.json === undefined ? {} : { body: JSON.stringify(init.json) }) });
++}
++
++async function stats(token?: string): Promise<Stats> {
++  const response = await api('GET', '/api/resource/stats', token === undefined ? {} : { token });
++  expect(response.status).toBe(200);
++  expect(response.headers.get('Content-Type')).toContain('application/json');
++  return (await response.json()) as Stats;
++}
++
++/** Submits a resource and optionally decides it; returns its id. */
++async function submit(kind: string, decision?: 'approve' | 'reject'): Promise<string> {
++  const created = await api('POST', '/api/resource', { json: { title: `Stats e2e ${randomUUID().slice(0, 8)}`, kind } });
++  expect(created.status).toBe(201);
++  const { id } = (await created.json()) as { id: string };
++  if (decision) expect((await api('POST', `/api/resource/${id}/${decision}`, { token: ADMIN_TOKEN })).status).toBe(200);
++  return id;
++}
++
++beforeAll(() => {
++  if (!ADMIN_TOKEN) throw new Error('ADMIN_TOKEN must be set (scripts/e2e.ts sets it)');
++});
++
++describe('GET /api/resource/stats on the running Worker', () => {
++  it('lists every kind, and pending only for a valid admin token', async () => {
++    const anonymous = await stats();
++    expect(Object.keys(anonymous.byKind)).toEqual(KINDS);
++    expect(anonymous).not.toHaveProperty('pending');
++    expect(await stats('wrong-token')).not.toHaveProperty('pending');
++    expect(typeof (await stats(ADMIN_TOKEN)).pending).toBe('number');
++  });
++
++  it('counts approvals per kind and pending submissions, never rejected ones', async () => {
++    const before = await stats(ADMIN_TOKEN);
++    const approved = await submit('legal', 'approve');
++    await submit('legal', 'reject');
++    await submit('community');
++    const after = await stats(ADMIN_TOKEN);
++    expect(after.approved).toBe(before.approved + 1);
++    expect(after.pending).toBe((before.pending ?? 0) + 1);
++    expect(after.byKind).toEqual({ ...before.byKind, legal: (before.byKind['legal'] ?? 0) + 1 });
++    expect((await api('GET', `/api/resource/${approved}`)).status).toBe(200);
++  });
++});
+diff --git a/test/integration/application-d1.test.ts b/test/integration/application-d1.test.ts
+index b8e9485..a88a983 100644
+--- a/test/integration/application-d1.test.ts
++++ b/test/integration/application-d1.test.ts
+@@ -52,6 +52,27 @@ describe('Application on local D1 (workerd)', () => {
+     expect(viaApi.status).toBe('rejected');
+   });
+ 
++  it('counts resources for the stats endpoint on D1, pending for admins only', async () => {
++    type Stats = { approved: number; pending?: number; byKind: Record<string, number> };
++    const stats = async (token?: string): Promise<Stats> =>
++      (await (await application().hub.handle(apiRequest('GET', '/api/resource/stats', token === undefined ? {} : { token }))).json()) as Stats;
++    const before = await stats(env.ADMIN_TOKEN);
++    const { directory } = application();
++    const approved = await directory.submit({ title: `Counted ${unique()}`, kind: 'business' });
++    const rejected = await directory.submit({ title: `Refused ${unique()}`, kind: 'business' });
++    await directory.submit({ title: `Waiting ${unique()}`, kind: 'business' });
++    await directory.decide(approved.id, Decision.APPROVE, Principal.admin());
++    await directory.decide(rejected.id, Decision.REJECT, Principal.admin());
++
++    const after = await stats(env.ADMIN_TOKEN);
++    expect(after.approved).toBe(before.approved + 1);
++    expect(after.pending).toBe((before.pending ?? 0) + 1);
++    expect(after.byKind).toEqual({ ...before.byKind, business: (before.byKind['business'] ?? 0) + 1 });
++    expect(Object.keys(after.byKind)).toEqual(['medical', 'financial', 'business', 'event', 'legal', 'housing', 'community']);
++    const anonymous = await stats();
++    expect(anonymous).toEqual({ approved: after.approved, byKind: after.byKind });
++  });
++
+   it('keeps concurrent page decisions consistent (optimistic locking in D1)', async () => {
+     const resource = await application().directory.submit({ title: `Race ${unique()}`, kind: 'event' });
+     const outcomes = await Promise.allSettled(
+diff --git a/test/unit/application.test.ts b/test/unit/application.test.ts
+index a0cb6f8..f0d79b3 100644
+--- a/test/unit/application.test.ts
++++ b/test/unit/application.test.ts
+@@ -31,6 +31,26 @@ describe('Application wiring', () => {
+     expect((await build().hub.handle(apiRequest('DELETE', `/api/resource/${id}`, { token: UNIT_ADMIN_TOKEN }))).status).toBe(405);
+   });
+ 
++  it('serves resource statistics: approved per kind for all, pending for admins only', async () => {
++    const { build } = memoryApplication();
++    const submit = async (kind: string, decision?: string): Promise<void> => {
++      const { id } = (await (await build().hub.handle(apiRequest('POST', '/api/resource', { json: { title: `Stats ${kind}`, kind } }))).json()) as { id: string };
++      if (decision) expect((await build().hub.handle(apiRequest('POST', `/api/resource/${id}/${decision}`, { token: UNIT_ADMIN_TOKEN }))).status).toBe(200);
++    };
++    await submit('medical', 'approve');
++    await submit('housing', 'approve');
++    await submit('housing', 'approve');
++    await submit('event');
++    await submit('legal', 'reject');
++    const byKind = { medical: 1, financial: 0, business: 0, event: 0, legal: 0, housing: 2, community: 0 };
++
++    const anonymous = await build().hub.handle(apiRequest('GET', '/api/resource/stats', { token: 'not-the-token' }));
++    expect(anonymous.status).toBe(200);
++    expect(await anonymous.json()).toEqual({ approved: 3, byKind });
++    const admin = await build().hub.handle(apiRequest('GET', '/api/resource/stats', { token: UNIT_ADMIN_TOKEN }));
++    expect(await admin.json()).toEqual({ approved: 3, pending: 1, byKind });
++  });
++
+   it('fails closed without ADMIN_TOKEN', async () => {
+     const { build } = memoryApplication({ adminToken: undefined });
+     expect((await build().hub.handle(apiRequest('GET', '/api/resource?status=pending', { token: '' }))).status).toBe(401);
+diff --git a/vendor/hub-framework/edge/README.md b/vendor/hub-framework/edge/README.md
+index 17e287c..933e2a5 100644
+--- a/vendor/hub-framework/edge/README.md
++++ b/vendor/hub-framework/edge/README.md
+@@ -17,12 +17,13 @@ Not published to a registry. Consume it from a checkout (`file:` dependency) and
+ 
+ | Go hub | Edge | File |
+ |---|---|---|
+-| Aggregate YAML (`specType: Aggregate`) | `parseAggregateDescriptor`, same shape plus optional `lifecycle` and `query` blocks | `src/descriptor/aggregate-descriptor.ts` |
++| Aggregate YAML (`specType: Aggregate`) | `parseAggregateDescriptor`, same shape plus optional `lifecycle`, `query` and `statistics` blocks | `src/descriptor/aggregate-descriptor.ts` |
+ | `Schemas` registry | `SchemaRegistry` + `SchemaValidator` port, `CfWorkerSchemaValidator` adapter | `src/validation/` |
+ | `Task` / `WorkflowStep` / `WorkflowTasks` | `WorkflowStep` port, `StepRegistry`, `Workflow` (precedence order, `onError`, `executionType: async` via `waitUntil`) | `src/workflow/` |
+ | Target registration | `AggregateRepository` port, `RepositoryRegistry`, D1 and memory adapters | `src/persistence/` |
+-| `Hub.HandleRequest`, `/<apiName>/<serviceName>` | `Hub`, `PathRouter`, `AggregateEndpoint`, `OperationTable` | `src/http/` |
++| `Hub.HandleRequest`, `/<apiName>/<serviceName>` | `Hub`, `PathRouter`, `AggregateEndpoint`, `OperationTable` (slots by path shape, or a fixed segment such as `stats`) | `src/http/` |
+ | (not in Go hub) | `Lifecycle` state machine, `AccessPolicy`, `AggregateService` | `src/domain/`, `src/service/` |
++| (not in Go hub) | `StatisticsDefinition`, `Breakdown`, `AggregateStatistics`; `TallyQuery`/`Tally` on the repository port | `src/domain/statistics.ts`, `src/domain/tally.ts` |
+ 
+ Errors are typed (`src/core/errors.ts`) and turned into status codes in one place (`src/http/error-responder.ts`). Admin auth is a bearer token compared in constant time (`src/auth/`). Clock, ids, logger and background scheduler are injected; there is no global state.
+ 
+@@ -43,11 +44,21 @@ spec:
+   query:                     # optional
+     search: [title, description]   # ?q= words, all must appear (substring, any case)
+     filters: [kind]                # ?kind= exact match
++  statistics:                # optional; serves GET /<api>/<service>/stats
++    states: [approved, pending]    # one count per state; non-public ones only for admins
++    breakdowns: [kind]             # string-enum fields: every value counted over the public states listed
+   handlers:
+     - methods: [GET, POST]
+       target: { name: persistResource, type: D1, config: { binding: DB, table: resource } }
+ ```
+ 
++With the `statistics` block above, `GET /api/resource/stats` answers
++`{"approved": 3, "pending": 1, "byKind": {"medical": 2, ..., "community": 0}}`
++to an admin and the same without `pending` to anyone else (a missing or wrong
++token is not an error). States not listed, such as `rejected`, count nowhere.
++The `stats` segment takes precedence over `GET /<api>/<service>/<id>`; ids are
++server-made UUIDs, so no record is shadowed.
++
+ ## Develop
+ 
+ ```sh
+diff --git a/vendor/hub-framework/edge/src/descriptor/aggregate-descriptor.ts b/vendor/hub-framework/edge/src/descriptor/aggregate-descriptor.ts
+index eb9410d..1031f33 100644
+--- a/vendor/hub-framework/edge/src/descriptor/aggregate-descriptor.ts
++++ b/vendor/hub-framework/edge/src/descriptor/aggregate-descriptor.ts
+@@ -1,6 +1,7 @@
+ import { ConfigurationError } from '../core/errors.js';
+ import { parseHttpMethod, type HttpMethod } from '../core/http-method.js';
+ import type { LifecycleSpec } from '../domain/lifecycle.js';
++import type { StatisticsSpec } from '../domain/statistics.js';
+ import { SpecReader } from './spec-reader.js';
+ 
+ /** What a step does when it throws, mirroring the Go hub's `onError` values. */
+@@ -48,8 +49,8 @@ export interface QuerySpec {
+ 
+ /**
+  * A parsed `specType: Aggregate` document. The shape follows the Go hub's
+- * aggregate YAML (see example/recipe-app/aggregates) and adds two optional
+- * blocks the edge hub needs: `lifecycle` and `query`.
++ * aggregate YAML (see example/recipe-app/aggregates) and adds three optional
++ * blocks the edge hub needs: `lifecycle`, `query` and `statistics`.
+  */
+ export interface AggregateDescriptor {
+   readonly apiVersion: string;
+@@ -60,6 +61,8 @@ export interface AggregateDescriptor {
+   readonly schemaVersion: string;
+   readonly lifecycle: LifecycleSpec;
+   readonly query: QuerySpec;
++  /** Counts served at `GET /<apiName>/<name>/stats`; absent when the descriptor declares none. */
++  readonly statistics?: StatisticsSpec;
+   readonly handlers: readonly HandlerSpec[];
+ }
+ 
+@@ -101,6 +104,7 @@ export function parseAggregateDescriptor(document: unknown): AggregateDescriptor
+   const spec = root.field('spec');
+   if (!spec.isPresent) spec.report('is required');
+ 
++  const statistics = readStatistics(spec.field('statistics'));
+   const descriptor: AggregateDescriptor = {
+     apiVersion,
+     name: spec.field('name').requiredString(),
+@@ -110,6 +114,7 @@ export function parseAggregateDescriptor(document: unknown): AggregateDescriptor
+     schemaVersion: spec.field('schemaVersion').requiredString(),
+     lifecycle: readLifecycle(spec.field('lifecycle')),
+     query: readQuery(spec.field('query')),
++    ...(statistics === undefined ? {} : { statistics }),
+     handlers: spec
+       .field('handlers')
+       .items()
+@@ -138,17 +143,25 @@ function readLifecycle(reader: SpecReader): LifecycleSpec {
+   };
+ }
+ 
++/** Body field names from a list, reporting entries that are not plain identifiers. */
++function readFieldList(reader: SpecReader): string[] {
++  return reader.items().flatMap((item) => {
++    const name = item.string();
++    if (name !== undefined && !FIELD_NAME.test(name)) {
++      item.report(`"${name}" is not a plain field name`);
++      return [];
++    }
++    return name === undefined ? [] : [name];
++  });
++}
++
+ function readQuery(reader: SpecReader): QuerySpec {
+-  const fieldList = (child: SpecReader): string[] =>
+-    child.items().flatMap((item) => {
+-      const name = item.string();
+-      if (name !== undefined && !FIELD_NAME.test(name)) {
+-        item.report(`"${name}" is not a plain field name`);
+-        return [];
+-      }
+-      return name === undefined ? [] : [name];
+-    });
+-  return { search: fieldList(reader.field('search')), filters: fieldList(reader.field('filters')) };
++  return { search: readFieldList(reader.field('search')), filters: readFieldList(reader.field('filters')) };
++}
++
++function readStatistics(reader: SpecReader): StatisticsSpec | undefined {
++  if (!reader.isPresent) return undefined;
++  return { states: reader.field('states').stringList(), breakdowns: readFieldList(reader.field('breakdowns')) };
+ }
+ 
+ function readHandler(reader: SpecReader): HandlerSpec {
+diff --git a/vendor/hub-framework/edge/src/domain/aggregate-definition.ts b/vendor/hub-framework/edge/src/domain/aggregate-definition.ts
+index 7609612..1a0bb65 100644
+--- a/vendor/hub-framework/edge/src/domain/aggregate-definition.ts
++++ b/vendor/hub-framework/edge/src/domain/aggregate-definition.ts
+@@ -5,23 +5,28 @@ import type { SchemaRegistry } from '../validation/schema-registry.js';
+ import type { SchemaValidator } from '../validation/schema-validator.js';
+ import { Lifecycle } from './lifecycle.js';
+ import { SearchProjection } from './search-projection.js';
++import { StatisticsDefinition } from './statistics.js';
+ 
+ /**
+  * Everything the hub knows about one aggregate, assembled from its
+  * descriptor and its schema: names, lifecycle, query capabilities,
+- * handlers per HTTP method and the validator for submissions.
++ * statistics, handlers per HTTP method and the validator for submissions.
+  */
+ export class AggregateDefinition {
+   readonly lifecycle: Lifecycle;
+   readonly search: SearchProjection;
+   readonly filterFields: ReadonlySet<string>;
++  /** The counts served at `/stats`, or `undefined` when the descriptor declares none. */
++  readonly statistics: StatisticsDefinition | undefined;
+   readonly handlers: ReadonlyMap<HttpMethod, HandlerSpec>;
+ 
+   private constructor(
+     readonly descriptor: AggregateDescriptor,
+     readonly validator: SchemaValidator,
++    properties: Readonly<Record<string, unknown>>,
+   ) {
+     this.lifecycle = Lifecycle.fromSpec(descriptor.lifecycle);
++    this.statistics = descriptor.statistics ? StatisticsDefinition.fromSpec(descriptor.statistics, this.lifecycle, properties) : undefined;
+     this.search = new SearchProjection(descriptor.query.search);
+     this.filterFields = new Set(descriptor.query.filters);
+     const handlers = new Map<HttpMethod, HandlerSpec>();
+@@ -31,18 +36,19 @@ export class AggregateDefinition {
+ 
+   /**
+    * Builds the definition and checks it against its schema: the schema must
+-   * be registered, and every search or filter field must be a schema property.
++   * be registered, every search or filter field must be a schema property, and
++   * statistics must fit the lifecycle and the schema.
+    */
+   static create(descriptor: AggregateDescriptor, schemas: SchemaRegistry): AggregateDefinition {
+     const schema = schemas.schema(descriptor.schemaName, descriptor.schemaVersion);
+-    const properties = new Set(Object.keys((schema['properties'] as Record<string, unknown> | undefined) ?? {}));
++    const properties = (schema['properties'] as Record<string, unknown> | undefined) ?? {};
+     const problems = [...descriptor.query.search, ...descriptor.query.filters]
+-      .filter((field) => !properties.has(field))
++      .filter((field) => !Object.hasOwn(properties, field))
+       .map((field) => `query field "${field}" is not a property of schema ${descriptor.schemaName}@${descriptor.schemaVersion}`);
+     const targets = new Set(descriptor.handlers.map((handler) => `${handler.target.type}:${handler.target.name}`));
+     if (targets.size > 1) problems.push(`all handlers of one aggregate must share one target; found ${[...targets].join(', ')}`);
+     if (problems.length > 0) throw new ConfigurationError(`invalid aggregate "${descriptor.name}"`, problems);
+-    return new AggregateDefinition(descriptor, schemas.validator(descriptor.schemaName, descriptor.schemaVersion));
++    return new AggregateDefinition(descriptor, schemas.validator(descriptor.schemaName, descriptor.schemaVersion), properties);
+   }
+ 
+   get name(): string {
+diff --git a/vendor/hub-framework/edge/src/domain/statistics.ts b/vendor/hub-framework/edge/src/domain/statistics.ts
+new file mode 100644
+index 0000000..c88c212
+--- /dev/null
++++ b/vendor/hub-framework/edge/src/domain/statistics.ts
+@@ -0,0 +1,129 @@
++import { ConfigurationError } from '../core/errors.js';
++import type { Lifecycle } from './lifecycle.js';
++import type { Tally } from './tally.js';
++
++/** The plain shape of an aggregate's statistics, as written in a descriptor. */
++export interface StatisticsSpec {
++  /** States whose record counts are reported, in answer order. */
++  readonly states: readonly string[];
++  /** Enum fields whose values are counted, over the public states among `states`. */
++  readonly breakdowns: readonly string[];
++}
++
++/** Counts of one breakdown: every allowed value, in schema order, with 0 for values nobody has. */
++export class BreakdownCounts {
++  constructor(
++    readonly key: string,
++    readonly counts: ReadonlyMap<string, number>,
++  ) {
++    Object.freeze(this);
++  }
++
++  toJSON(): Readonly<Record<string, number>> {
++    return Object.fromEntries(this.counts);
++  }
++}
++
++/**
++ * Counts per value of one enum body field, such as resources per `kind`.
++ * Every value the schema allows is listed, so a client never has to guess
++ * which values exist.
++ */
++export class Breakdown {
++  readonly values: readonly string[];
++
++  constructor(
++    readonly field: string,
++    values: readonly string[],
++  ) {
++    this.values = Object.freeze([...values]);
++    Object.freeze(this);
++  }
++
++  /** The JSON key of this breakdown: `by` plus the capitalized field name, such as `byKind`. */
++  get key(): string {
++    return `by${this.field.charAt(0).toUpperCase()}${this.field.slice(1)}`;
++  }
++
++  /** The counts of every allowed value, read from a tally grouped by this field. Values outside the schema are dropped. */
++  countsFrom(tally: Tally): BreakdownCounts {
++    return new BreakdownCounts(this.key, new Map(this.values.map((value) => [value, tally.count(value)])));
++  }
++}
++
++/**
++ * Which counts an aggregate reports at `GET /<api>/<service>/stats`: one count
++ * per listed state, and one {@link Breakdown} per enum field. Breakdowns only
++ * count records in public states, so they read the same for every caller;
++ * whether a caller sees a state's own count is the access policy's call.
++ */
++export class StatisticsDefinition {
++  readonly states: readonly string[];
++  readonly breakdowns: readonly Breakdown[];
++  /** The public states among {@link states}: what breakdowns count. */
++  readonly breakdownStates: readonly string[];
++
++  private constructor(states: readonly string[], breakdowns: readonly Breakdown[], breakdownStates: readonly string[]) {
++    this.states = Object.freeze([...states]);
++    this.breakdowns = Object.freeze([...breakdowns]);
++    this.breakdownStates = Object.freeze([...breakdownStates]);
++    Object.freeze(this);
++  }
++
++  /**
++   * Builds the definition and checks it against the lifecycle and the
++   * schema's properties: states must exist, breakdown fields must be string
++   * enums, breakdowns need a public state to count, and answer keys must not
++   * clash.
++   * @throws ConfigurationError listing every problem found.
++   */
++  static fromSpec(spec: StatisticsSpec, lifecycle: Lifecycle, properties: Readonly<Record<string, unknown>>): StatisticsDefinition {
++    const problems: string[] = [];
++    if (spec.states.length === 0 && spec.breakdowns.length === 0) problems.push('statistics must list at least one state or breakdown');
++    for (const state of spec.states) if (!lifecycle.hasState(state)) problems.push(`statistics state "${state}" is not in the lifecycle's states`);
++
++    const breakdowns = spec.breakdowns.flatMap((field) => {
++      const values = StatisticsDefinition.#enumValues(properties[field]);
++      if (values === undefined) {
++        problems.push(`statistics breakdown "${field}" must be a schema property with a string enum`);
++        return [];
++      }
++      return [new Breakdown(field, values)];
++    });
++
++    const breakdownStates = spec.states.filter((state) => lifecycle.isPublic(state));
++    if (spec.breakdowns.length > 0 && breakdownStates.length === 0) problems.push('statistics breakdowns need at least one public state in statistics.states');
++
++    const keys = [...spec.states, ...breakdowns.map((breakdown) => breakdown.key)];
++    for (const key of new Set(keys.filter((key, index) => keys.indexOf(key) !== index))) problems.push(`statistics answer key "${key}" is used twice`);
++
++    if (problems.length > 0) throw new ConfigurationError('invalid statistics', problems);
++    return new StatisticsDefinition(spec.states, breakdowns, breakdownStates);
++  }
++
++  static #enumValues(property: unknown): readonly string[] | undefined {
++    const values = (property as { enum?: unknown } | undefined)?.enum;
++    if (!Array.isArray(values) || values.length === 0 || !values.every((value) => typeof value === 'string')) return undefined;
++    return values as string[];
++  }
++}
++
++/** The answer of a statistics request: counts per visible state, then each breakdown. */
++export class AggregateStatistics {
++  readonly states: ReadonlyMap<string, number>;
++  readonly breakdowns: readonly BreakdownCounts[];
++
++  constructor(states: Iterable<readonly [string, number]>, breakdowns: readonly BreakdownCounts[]) {
++    this.states = new Map(states);
++    this.breakdowns = Object.freeze([...breakdowns]);
++    Object.freeze(this);
++  }
++
++  /** The contract's JSON shape, such as `{"approved": 12, "byKind": {"medical": 4, ...}}`. */
++  toJSON(): Readonly<Record<string, unknown>> {
++    return {
++      ...Object.fromEntries(this.states),
++      ...Object.fromEntries(this.breakdowns.map((breakdown) => [breakdown.key, breakdown.toJSON()])),
++    };
++  }
++}
+diff --git a/vendor/hub-framework/edge/src/domain/tally.ts b/vendor/hub-framework/edge/src/domain/tally.ts
+new file mode 100644
+index 0000000..78979f8
+--- /dev/null
++++ b/vendor/hub-framework/edge/src/domain/tally.ts
+@@ -0,0 +1,50 @@
++/** What a {@link TallyQuery} groups records by: their status, or the value of one body field. */
++export type TallyGrouping = { readonly by: 'status' } | { readonly by: 'field'; readonly field: string };
++
++/**
++ * What to count: records in some statuses, grouped by status or by one body
++ * field. A query over no status counts nothing.
++ */
++export class TallyQuery {
++  readonly statuses: readonly string[];
++
++  private constructor(
++    statuses: Iterable<string>,
++    readonly grouping: TallyGrouping,
++  ) {
++    this.statuses = Object.freeze([...new Set(statuses)]);
++    Object.freeze(this);
++  }
++
++  /** Records in `statuses`, counted per status. */
++  static byStatus(statuses: Iterable<string>): TallyQuery {
++    return new TallyQuery(statuses, { by: 'status' });
++  }
++
++  /** Records in `statuses`, counted per value of the body field `field`. Records without the field are not counted. */
++  static byField(field: string, statuses: Iterable<string>): TallyQuery {
++    return new TallyQuery(statuses, { by: 'field', field });
++  }
++}
++
++/** Counts per group key, as a repository answers a {@link TallyQuery}. Keys nobody has count 0. */
++export class Tally {
++  static readonly EMPTY = new Tally([]);
++
++  readonly #counts: ReadonlyMap<string, number>;
++
++  constructor(entries: Iterable<readonly [string, number]>) {
++    this.#counts = new Map(entries);
++    Object.freeze(this);
++  }
++
++  /** How many records fell into `key`. */
++  count(key: string): number {
++    return this.#counts.get(key) ?? 0;
++  }
++
++  /** Every key with at least one record. */
++  get keys(): readonly string[] {
++    return [...this.#counts.keys()];
++  }
++}
+diff --git a/vendor/hub-framework/edge/src/http/aggregate-endpoint.ts b/vendor/hub-framework/edge/src/http/aggregate-endpoint.ts
+index f12a41f..d5ea41d 100644
+--- a/vendor/hub-framework/edge/src/http/aggregate-endpoint.ts
++++ b/vendor/hub-framework/edge/src/http/aggregate-endpoint.ts
+@@ -28,9 +28,9 @@ export class AggregateEndpoint {
+ 
+   async handle(input: { request: Request; url: URL; method: HttpMethod; route: RouteMatch; principal: Principal; requestId: string }): Promise<HttpResult> {
+     const { request, url, method, route, principal, requestId } = input;
+-    const operation = this.operations.find(route.shape, method);
++    const operation = this.operations.find(route, method);
+     if (!operation) {
+-      const allowed = this.operations.allowed(route.shape);
++      const allowed = this.operations.allowed(route);
+       return this.errors.toResult(allowed.length > 0 ? new MethodNotAllowedError(allowed) : new NotFoundError());
+     }
+     const workflows = this.workflows.get(method);
+diff --git a/vendor/hub-framework/edge/src/http/hub.ts b/vendor/hub-framework/edge/src/http/hub.ts
+index b3f65ba..ea553fb 100644
+--- a/vendor/hub-framework/edge/src/http/hub.ts
++++ b/vendor/hub-framework/edge/src/http/hub.ts
+@@ -16,7 +16,7 @@ import { AggregateEndpoint, type MethodWorkflows } from './aggregate-endpoint.js
+ import { ErrorResponder } from './error-responder.js';
+ import { toJsonResponse, type HttpResult } from './http-result.js';
+ import { JsonBodyReader } from './json-body-reader.js';
+-import { GetOperation, ListOperation, OperationTable, SubmitOperation, TransitionOperation, type Operation } from './operations.js';
++import { GetOperation, ListOperation, OperationTable, StatisticsOperation, SubmitOperation, TransitionOperation, type Operation } from './operations.js';
+ import { PathRouter } from './path-router.js';
+ 
+ /** Everything needed to assemble a hub. Only the first four are required. */
+@@ -42,7 +42,8 @@ interface Registered {
+ 
+ /**
+  * The edge hub: serves every registered aggregate at
+- * `/<apiName>/<aggregateName>[/<id>[/<action>]]` plus a health path, and
++ * `/<apiName>/<aggregateName>[/<id>[/<action>]]` (plus `/stats` for
++ * aggregates that declare statistics) and a health path, and
+  * exposes each aggregate's {@link AggregateService} for in-process callers
+  * such as server-rendered pages. Build one per request or per isolate; it
+  * holds no global state.
+@@ -83,6 +84,7 @@ export class Hub {
+         new ListOperation(service, new QueryParser(definition)),
+         new GetOperation(service),
+         new TransitionOperation(service),
++        ...(definition.statistics ? [new StatisticsOperation(service)] : []),
+       ];
+       const operations = new OperationTable();
+       for (const operation of candidates) if (definition.methods.has(operation.method)) operations.add(operation);
+diff --git a/vendor/hub-framework/edge/src/http/operations.ts b/vendor/hub-framework/edge/src/http/operations.ts
+index fc4c418..5c2a0f6 100644
+--- a/vendor/hub-framework/edge/src/http/operations.ts
++++ b/vendor/hub-framework/edge/src/http/operations.ts
+@@ -18,6 +18,13 @@ export interface OperationContext {
+ export interface Operation {
+   readonly shape: RouteShape;
+   readonly method: HttpMethod;
++  /**
++   * A fixed last path segment this operation answers, such as `stats` in
++   * `/<api>/<service>/stats`. It takes precedence over the operations of the
++   * same shape that read that segment as a variable (an id). Absent for
++   * operations that answer any value there.
++   */
++  readonly segment?: string;
+   execute(context: OperationContext): Promise<HttpResult>;
+ }
+ 
+@@ -79,26 +86,56 @@ export class TransitionOperation implements Operation {
+   }
+ }
+ 
++/** `GET /<api>/<service>/stats`: counts per state and per enum field, as far as the caller may see them. */
++export class StatisticsOperation implements Operation {
++  static readonly SEGMENT = 'stats';
++
++  readonly shape = 'item';
++  readonly method = 'GET';
++  readonly segment = StatisticsOperation.SEGMENT;
++
++  constructor(private readonly service: AggregateService) {}
++
++  async execute({ principal }: OperationContext): Promise<HttpResult> {
++    const statistics = await this.service.statistics(principal);
++    return { status: 200, body: statistics.toJSON() };
++  }
++}
++
+ /**
+- * Operations indexed by path shape and method. A shape with operations but
+- * not for the request's method answers 405 with an `Allow` header.
++ * Operations indexed by slot (path shape, plus a fixed last segment for
++ * operations that declare one) and method. A route first looks for the slot
++ * of its last segment, then for its shape's general slot. A slot with
++ * operations but not for the request's method answers 405 with an `Allow`
++ * header.
+  */
+ export class OperationTable {
+-  readonly #byShape = new Map<RouteShape, Map<HttpMethod, Operation>>();
++  readonly #bySlot = new Map<string, Map<HttpMethod, Operation>>();
+ 
+   add(operation: Operation): this {
+-    const methods = this.#byShape.get(operation.shape) ?? new Map<HttpMethod, Operation>();
++    const slot = OperationTable.#slot(operation.shape, operation.segment);
++    const methods = this.#bySlot.get(slot) ?? new Map<HttpMethod, Operation>();
+     methods.set(operation.method, operation);
+-    this.#byShape.set(operation.shape, methods);
++    this.#bySlot.set(slot, methods);
+     return this;
+   }
+ 
+-  find(shape: RouteShape, method: HttpMethod): Operation | undefined {
+-    return this.#byShape.get(shape)?.get(method);
++  find(route: RouteMatch, method: HttpMethod): Operation | undefined {
++    return this.#methodsFor(route)?.get(method);
++  }
++
++  /** Methods accepted for a route, sorted. */
++  allowed(route: RouteMatch): HttpMethod[] {
++    return [...(this.#methodsFor(route)?.keys() ?? [])].sort();
++  }
++
++  #methodsFor(route: RouteMatch): ReadonlyMap<HttpMethod, Operation> | undefined {
++    const segment = route.action ?? route.id;
++    const fixed = segment === undefined ? undefined : this.#bySlot.get(OperationTable.#slot(route.shape, segment));
++    return fixed ?? this.#bySlot.get(OperationTable.#slot(route.shape, undefined));
+   }
+ 
+-  /** Methods accepted for a shape, sorted. */
+-  allowed(shape: RouteShape): HttpMethod[] {
+-    return [...(this.#byShape.get(shape)?.keys() ?? [])].sort();
++  static #slot(shape: RouteShape, segment: string | undefined): string {
++    return segment === undefined ? shape : `${shape}/${segment}`;
+   }
+ }
+diff --git a/vendor/hub-framework/edge/src/index.ts b/vendor/hub-framework/edge/src/index.ts
+index 48c7b80..aaf1937 100644
+--- a/vendor/hub-framework/edge/src/index.ts
++++ b/vendor/hub-framework/edge/src/index.ts
+@@ -39,6 +39,8 @@ export { Lifecycle, Transition, type LifecycleSpec } from './domain/lifecycle.js
+ export { ListQuery, type Page } from './domain/list-query.js';
+ export { Principal } from './domain/principal.js';
+ export { SearchProjection } from './domain/search-projection.js';
++export { AggregateStatistics, Breakdown, BreakdownCounts, StatisticsDefinition, type StatisticsSpec } from './domain/statistics.js';
++export { Tally, TallyQuery, type TallyGrouping } from './domain/tally.js';
+ 
+ export { CfWorkerSchemaValidator, CfWorkerSchemaValidatorFactory } from './validation/cfworker-schema-validator.js';
+ export { SchemaRegistry } from './validation/schema-registry.js';
+@@ -67,7 +69,16 @@ export { ErrorResponder } from './http/error-responder.js';
+ export { Hub, type HubOptions } from './http/hub.js';
+ export { toJsonResponse, type HttpResult } from './http/http-result.js';
+ export { JsonBodyReader } from './http/json-body-reader.js';
+-export { GetOperation, ListOperation, OperationTable, SubmitOperation, TransitionOperation, type Operation, type OperationContext } from './http/operations.js';
++export {
++  GetOperation,
++  ListOperation,
++  OperationTable,
++  StatisticsOperation,
++  SubmitOperation,
++  TransitionOperation,
++  type Operation,
++  type OperationContext,
++} from './http/operations.js';
+ export { PathRouter, type RouteMatch, type RouteShape } from './http/path-router.js';
+ 
+ export { ConsoleJsonLogger, LOG_LEVELS, MemoryLogger, NullLogger, parseLogLevel, type LogFields, type Logger, type LogLevel } from './logging/logger.js';
+diff --git a/vendor/hub-framework/edge/src/persistence/aggregate-repository.ts b/vendor/hub-framework/edge/src/persistence/aggregate-repository.ts
+index d3efece..0f18a8c 100644
+--- a/vendor/hub-framework/edge/src/persistence/aggregate-repository.ts
++++ b/vendor/hub-framework/edge/src/persistence/aggregate-repository.ts
+@@ -1,5 +1,6 @@
+ import type { AggregateRecord } from '../domain/aggregate-record.js';
+ import type { ListQuery, Page } from '../domain/list-query.js';
++import type { Tally, TallyQuery } from '../domain/tally.js';
+ 
+ /**
+  * Port: stores and finds records of one aggregate. Adapters: D1
+@@ -19,6 +20,13 @@ export interface AggregateRepository {
+   /** Records matching the query, newest submission first, plus the total count. */
+   list(query: ListQuery): Promise<Page>;
+ 
++  /**
++   * How many records in the query's statuses fall into each group (status,
++   * or value of one body field). Records lacking the field are not counted;
++   * a query over no status counts nothing.
++   */
++  tally(query: TallyQuery): Promise<Tally>;
++
+   /**
+    * Replaces a record only if its stored version is still `expectedVersion`
+    * (optimistic locking). Returns `false` when another write got there first
+diff --git a/vendor/hub-framework/edge/src/persistence/d1/d1-aggregate-repository.ts b/vendor/hub-framework/edge/src/persistence/d1/d1-aggregate-repository.ts
+index e3b3429..c9fcfcf 100644
+--- a/vendor/hub-framework/edge/src/persistence/d1/d1-aggregate-repository.ts
++++ b/vendor/hub-framework/edge/src/persistence/d1/d1-aggregate-repository.ts
+@@ -1,9 +1,15 @@
+ import { AggregateRecord } from '../../domain/aggregate-record.js';
+ import type { ListQuery, Page } from '../../domain/list-query.js';
++import { Tally, type TallyGrouping, type TallyQuery } from '../../domain/tally.js';
+ import type { AggregateRepository } from '../aggregate-repository.js';
+ import { assertIdentifier, bodyFieldExpression } from './aggregate-table.js';
+ import type { D1DatabaseLike } from './d1-database.js';
+ 
++interface TallyRow {
++  readonly value: unknown;
++  readonly total: number;
++}
++
+ interface RecordRow {
+   readonly id: string;
+   readonly status: string;
+@@ -79,6 +85,17 @@ export class D1AggregateRepository implements AggregateRepository {
+     return { items: ((rows?.results ?? []) as unknown as RecordRow[]).map((row) => this.#toRecord(row)), total };
+   }
+ 
++  async tally(query: TallyQuery): Promise<Tally> {
++    if (query.statuses.length === 0) return Tally.EMPTY;
++    const group = D1AggregateRepository.#groupExpression(query.grouping);
++    const placeholders = query.statuses.map(() => '?').join(', ');
++    const { results } = await this.db
++      .prepare(`SELECT ${group} AS value, COUNT(*) AS total FROM ${this.#table} WHERE status IN (${placeholders}) AND ${group} IS NOT NULL GROUP BY ${group}`)
++      .bind(...query.statuses)
++      .all<TallyRow>();
++    return new Tally((results ?? []).map((row) => [String(row.value), Number(row.total)]));
++  }
++
+   async replace(record: AggregateRecord, searchText: string, expectedVersion: number): Promise<boolean> {
+     const result = await this.db
+       .prepare(`UPDATE ${this.#table} SET status = ?, body = ?, search_text = ?, schema_version = ?, version = ?, updated_at = ? WHERE id = ? AND version = ?`)
+@@ -87,6 +104,11 @@ export class D1AggregateRepository implements AggregateRepository {
+     return (result.meta.changes ?? 0) === 1;
+   }
+ 
++  /** The SQL expression a tally groups by; field names are checked identifiers. */
++  static #groupExpression(grouping: TallyGrouping): string {
++    return grouping.by === 'status' ? 'status' : bodyFieldExpression(grouping.field);
++  }
++
+   #toRecord(row: RecordRow): AggregateRecord {
+     return new AggregateRecord({
+       id: row.id,
+diff --git a/vendor/hub-framework/edge/src/persistence/memory/memory-aggregate-repository.ts b/vendor/hub-framework/edge/src/persistence/memory/memory-aggregate-repository.ts
+index 8448778..cdcf71e 100644
+--- a/vendor/hub-framework/edge/src/persistence/memory/memory-aggregate-repository.ts
++++ b/vendor/hub-framework/edge/src/persistence/memory/memory-aggregate-repository.ts
+@@ -1,6 +1,7 @@
+ import { AggregateRecord } from '../../domain/aggregate-record.js';
+ import type { ListQuery, Page } from '../../domain/list-query.js';
+ import { SearchProjection } from '../../domain/search-projection.js';
++import { Tally, type TallyGrouping, type TallyQuery } from '../../domain/tally.js';
+ import type { AggregateRepository } from '../aggregate-repository.js';
+ 
+ interface Row {
+@@ -38,10 +39,27 @@ export class MemoryAggregateRepository implements AggregateRepository {
+     };
+   }
+ 
++  async tally(query: TallyQuery): Promise<Tally> {
++    const statuses = new Set(query.statuses);
++    const counts = new Map<string, number>();
++    for (const { record } of this.#rows.values()) {
++      if (!statuses.has(record.status)) continue;
++      const key = MemoryAggregateRepository.#groupKey(record, query.grouping);
++      if (key !== undefined) counts.set(key, (counts.get(key) ?? 0) + 1);
++    }
++    return new Tally(counts);
++  }
++
+   async replace(record: AggregateRecord, searchText: string, expectedVersion: number): Promise<boolean> {
+     const row = this.#rows.get(record.id);
+     if (!row || row.record.version !== expectedVersion) return false;
+     this.#rows.set(record.id, { ...row, record, searchText });
+     return true;
+   }
++
++  static #groupKey(record: AggregateRecord, grouping: TallyGrouping): string | undefined {
++    if (grouping.by === 'status') return record.status;
++    const value = record.body[grouping.field];
++    return value === undefined || value === null ? undefined : String(value);
++  }
+ }
+diff --git a/vendor/hub-framework/edge/src/service/access-policy.ts b/vendor/hub-framework/edge/src/service/access-policy.ts
+index 1536912..00b0f7a 100644
+--- a/vendor/hub-framework/edge/src/service/access-policy.ts
++++ b/vendor/hub-framework/edge/src/service/access-policy.ts
+@@ -15,9 +15,14 @@ export class AccessPolicy {
+     return principal.isAdmin || this.lifecycle.isPublic(record.status);
+   }
+ 
++  /** Whether the principal may learn about records in `status`: list them or see how many there are. */
++  canSeeState(principal: Principal, status: string): boolean {
++    return principal.isAdmin || this.lifecycle.isPublic(status);
++  }
++
+   /** @throws UnauthorizedError unless the principal may list records in `status`. */
+   assertCanList(principal: Principal, status: string): void {
+-    if (!principal.isAdmin && !this.lifecycle.isPublic(status)) throw new UnauthorizedError();
++    if (!this.canSeeState(principal, status)) throw new UnauthorizedError();
+   }
+ 
+   /** @throws UnauthorizedError unless the principal may run transitions. */
+diff --git a/vendor/hub-framework/edge/src/service/aggregate-service.ts b/vendor/hub-framework/edge/src/service/aggregate-service.ts
+index df81b1a..36a4970 100644
+--- a/vendor/hub-framework/edge/src/service/aggregate-service.ts
++++ b/vendor/hub-framework/edge/src/service/aggregate-service.ts
+@@ -1,9 +1,11 @@
+-import { ConcurrentModificationError, NotFoundError, ValidationError } from '../core/errors.js';
++import { ConcurrentModificationError, ConfigurationError, NotFoundError, ValidationError } from '../core/errors.js';
+ import type { Clock, IdGenerator } from '../core/ports.js';
+ import type { AggregateDefinition } from '../domain/aggregate-definition.js';
+ import { AggregateRecord, type AggregateBody } from '../domain/aggregate-record.js';
+ import type { ListQuery, Page } from '../domain/list-query.js';
+ import type { Principal } from '../domain/principal.js';
++import { AggregateStatistics } from '../domain/statistics.js';
++import { TallyQuery, type Tally } from '../domain/tally.js';
+ import type { AggregateRepository } from '../persistence/aggregate-repository.js';
+ import { AccessPolicy } from './access-policy.js';
+ 
+@@ -11,7 +13,7 @@ import { AccessPolicy } from './access-policy.js';
+ const TRANSITION_ATTEMPTS = 3;
+ 
+ /**
+- * The use cases of one aggregate: submit, read, list and transition. HTTP
++ * The use cases of one aggregate: submit, read, list, count and transition. HTTP
+  * handlers and server-rendered pages both call this class, so validation,
+  * visibility and state rules live in one place.
+  */
+@@ -71,6 +73,26 @@ export class AggregateService {
+     return this.repository.list(query);
+   }
+ 
++  /**
++   * The counts the definition's statistics declare, as far as the principal
++   * may see them: a state's count only when the principal may list that
++   * state, and breakdowns (public states only) for everyone.
++   * @throws ConfigurationError when the aggregate declares no statistics.
++   */
++  async statistics(principal: Principal): Promise<AggregateStatistics> {
++    const statistics = this.definition.statistics;
++    if (!statistics) throw new ConfigurationError(`aggregate "${this.definition.name}" declares no statistics`);
++    const states = statistics.states.filter((state) => this.#access.canSeeState(principal, state));
++    const [byState, byField] = await Promise.all([
++      this.repository.tally(TallyQuery.byStatus(states)),
++      Promise.all(statistics.breakdowns.map((breakdown) => this.repository.tally(TallyQuery.byField(breakdown.field, statistics.breakdownStates)))),
++    ]);
++    return new AggregateStatistics(
++      states.map((state) => [state, byState.count(state)]),
++      statistics.breakdowns.map((breakdown, index) => breakdown.countsFrom(byField[index] as Tally)),
++    );
++  }
++
+   /**
+    * Runs a lifecycle transition such as `approve`.
+    * @throws UnauthorizedError unless the principal is an admin.
+diff --git a/vendor/hub-framework/edge/test/integration/hub-d1.test.ts b/vendor/hub-framework/edge/test/integration/hub-d1.test.ts
+index 3533324..763bab6 100644
+--- a/vendor/hub-framework/edge/test/integration/hub-d1.test.ts
++++ b/vendor/hub-framework/edge/test/integration/hub-d1.test.ts
+@@ -4,9 +4,11 @@ import { BearerTokenAuthenticator, Hub, MemoryLogger, RepositoryRegistry } from
+ import { D1AggregateRepository, d1RepositoryFactory } from '../../src/persistence/d1/index.js';
+ import { ADMIN_TOKEN, RESOURCE_DESCRIPTOR, buildResourceHub, request, resourceSchemas } from '../support/fixtures.js';
+ import { describeHubContract } from '../support/hub-contract.js';
++import { describeStatisticsContract } from '../support/statistics-contract.js';
+ import { freshTable } from './database.js';
+ 
+ describeHubContract('Hub on local D1 inside workerd', async () => buildResourceHub(new D1AggregateRepository(env.DB, await freshTable())));
++describeStatisticsContract('Hub on local D1 inside workerd', async () => buildResourceHub(new D1AggregateRepository(env.DB, await freshTable())));
+ 
+ describe('Hub wired the way a Worker wires it', () => {
+   it('resolves a D1 target from the descriptor and serves concurrent approvals consistently', async () => {
+diff --git a/vendor/hub-framework/edge/test/support/fixtures.ts b/vendor/hub-framework/edge/test/support/fixtures.ts
+index d117fef..4376476 100644
+--- a/vendor/hub-framework/edge/test/support/fixtures.ts
++++ b/vendor/hub-framework/edge/test/support/fixtures.ts
+@@ -40,6 +40,7 @@ export const RESOURCE_DESCRIPTOR_DOCUMENT = {
+       ],
+     },
+     query: { search: ['title', 'description'], filters: ['kind'] },
++    statistics: { states: ['approved', 'pending'], breakdowns: ['kind'] },
+     handlers: [
+       {
+         methods: ['GET', 'POST'],
+diff --git a/vendor/hub-framework/edge/test/support/repository-contract.ts b/vendor/hub-framework/edge/test/support/repository-contract.ts
+index c4352f1..f3ee42e 100644
+--- a/vendor/hub-framework/edge/test/support/repository-contract.ts
++++ b/vendor/hub-framework/edge/test/support/repository-contract.ts
+@@ -1,5 +1,5 @@
+ import { describe, expect, it } from 'vitest';
+-import { AggregateRecord, ListQuery, type AggregateRepository } from '../../src/index.js';
++import { AggregateRecord, ListQuery, TallyQuery, type AggregateRepository } from '../../src/index.js';
+ 
+ const at = (iso: string): Date => new Date(iso);
+ 
+@@ -99,6 +99,49 @@ export function describeRepositoryContract(name: string, makeRepository: () => P
+       expect(stored?.createdAt.toISOString()).toBe('2026-12-01T00:00:00.000Z');
+     });
+ 
++    it('tallies records per status, only in the asked statuses', async () => {
++      const repository = await makeRepository();
++      for (const [id, status] of [
++        ['t1', 'approved'],
++        ['t2', 'pending'],
++        ['t3', 'approved'],
++        ['t4', 'rejected'],
++      ] as const) {
++        const item = record(id, status, { title: `Tally ${id}`, kind: 'event' });
++        await repository.insert(item, search(item.body));
++      }
++      const tally = await repository.tally(TallyQuery.byStatus(['approved', 'pending']));
++      expect([...tally.keys].sort()).toEqual(['approved', 'pending']);
++      expect(tally.count('approved')).toBe(2);
++      expect(tally.count('pending')).toBe(1);
++      expect(tally.count('rejected')).toBe(0);
++    });
++
++    it('tallies records per body field value, skipping records without the field', async () => {
++      const repository = await makeRepository();
++      const items = [
++        record('k1', 'approved', { title: 'Clinic one', kind: 'medical' }),
++        record('k2', 'approved', { title: 'Clinic two', kind: 'medical' }),
++        record('k3', 'approved', { title: 'Beds', kind: 'housing' }),
++        record('k4', 'pending', { title: 'Waiting', kind: 'legal' }),
++        record('k5', 'approved', { title: 'No kind at all' }),
++      ];
++      for (const item of items) await repository.insert(item, search(item.body));
++      const tally = await repository.tally(TallyQuery.byField('kind', ['approved']));
++      expect([...tally.keys].sort()).toEqual(['housing', 'medical']);
++      expect(tally.count('medical')).toBe(2);
++      expect(tally.count('housing')).toBe(1);
++      expect(tally.count('legal')).toBe(0);
++    });
++
++    it('counts nothing for a tally over no status', async () => {
++      const repository = await makeRepository();
++      const item = record('e1', 'approved', { title: 'Lonely', kind: 'event' });
++      await repository.insert(item, search(item.body));
++      expect((await repository.tally(TallyQuery.byStatus([]))).keys).toEqual([]);
++      expect((await repository.tally(TallyQuery.byField('kind', []))).keys).toEqual([]);
++    });
++
+     it('reports a missing record on replace as not replaced', async () => {
+       const repository = await makeRepository();
+       const ghost = record('ghost', 'approved', { title: 'Ghost', kind: 'event' });
+diff --git a/vendor/hub-framework/edge/test/support/statistics-contract.ts b/vendor/hub-framework/edge/test/support/statistics-contract.ts
+new file mode 100644
+index 0000000..e51d1a5
+--- /dev/null
++++ b/vendor/hub-framework/edge/test/support/statistics-contract.ts
+@@ -0,0 +1,67 @@
++import { describe, expect, it } from 'vitest';
++import type { Hub } from '../../src/index.js';
++import { ADMIN_TOKEN, request } from './fixtures.js';
++
++const json = async (response: Response): Promise<Record<string, unknown>> => (await response.json()) as Record<string, unknown>;
++
++const NO_KINDS = { medical: 0, financial: 0, business: 0, event: 0, legal: 0, housing: 0, community: 0 };
++
++/** Submits a resource and, unless `decision` is undefined, runs that transition on it. Returns its id. */
++async function seed(hub: Hub, kind: string, decision?: 'approve' | 'reject'): Promise<string> {
++  const created = await json(await hub.handle(request('POST', '/api/resource', { json: { title: `Seeded ${kind}`, kind } })));
++  const id = created['id'] as string;
++  if (decision) expect((await hub.handle(request('POST', `/api/resource/${id}/${decision}`, { token: ADMIN_TOKEN }))).status).toBe(200);
++  return id;
++}
++
++/**
++ * `GET /api/resource/stats` replayed in-process against a hub serving the
++ * fixture's Resource descriptor (statistics: approved and pending, by kind)
++ * on an empty repository. Run on the in-memory and the D1 repository.
++ */
++export function describeStatisticsContract(name: string, makeHub: () => Promise<Hub> | Hub): void {
++  describe(`${name} serves resource statistics`, () => {
++    it('answers every kind with 0 on an empty directory', async () => {
++      const hub = await makeHub();
++      const response = await hub.handle(request('GET', '/api/resource/stats'));
++      expect(response.status).toBe(200);
++      expect(await json(response)).toEqual({ approved: 0, byKind: NO_KINDS });
++    });
++
++    it('counts approved resources per kind, pending ones for admins only, and rejected ones nowhere', async () => {
++      const hub = await makeHub();
++      await seed(hub, 'medical', 'approve');
++      await seed(hub, 'medical', 'approve');
++      await seed(hub, 'housing', 'approve');
++      await seed(hub, 'legal');
++      await seed(hub, 'event');
++      await seed(hub, 'community', 'reject');
++      const byKind = { ...NO_KINDS, medical: 2, housing: 1 };
++
++      expect(await json(await hub.handle(request('GET', '/api/resource/stats')))).toEqual({ approved: 3, byKind });
++      expect(await json(await hub.handle(request('GET', '/api/resource/stats', { token: ADMIN_TOKEN })))).toEqual({ approved: 3, pending: 2, byKind });
++    });
++
++    it('treats a missing or wrong token as anonymous rather than refusing', async () => {
++      const hub = await makeHub();
++      await seed(hub, 'business');
++      for (const token of [undefined, '', 'wrong', `${ADMIN_TOKEN}x`]) {
++        const response = await hub.handle(request('GET', '/api/resource/stats', token === undefined ? {} : { token }));
++        expect(response.status, String(token)).toBe(200);
++        expect(await json(response), String(token)).not.toHaveProperty('pending');
++      }
++    });
++
++    it('keeps reading single resources by id and refuses other methods on stats with 405', async () => {
++      const hub = await makeHub();
++      const id = await seed(hub, 'financial', 'approve');
++      const read = await hub.handle(request('GET', `/api/resource/${id}`));
++      expect(read.status).toBe(200);
++      expect(await json(read)).toMatchObject({ id, kind: 'financial', status: 'approved' });
++      const post = await hub.handle(request('POST', '/api/resource/stats', { token: ADMIN_TOKEN }));
++      expect(post.status).toBe(405);
++      expect(post.headers.get('Allow')).toBe('GET');
++      expect((await hub.handle(request('POST', '/api/resource/stats/approve', { token: ADMIN_TOKEN }))).status).toBe(404);
++    });
++  });
++}
+diff --git a/vendor/hub-framework/edge/test/unit/aggregate-service.test.ts b/vendor/hub-framework/edge/test/unit/aggregate-service.test.ts
+index b078632..1604e2a 100644
+--- a/vendor/hub-framework/edge/test/unit/aggregate-service.test.ts
++++ b/vendor/hub-framework/edge/test/unit/aggregate-service.test.ts
+@@ -3,6 +3,7 @@ import {
+   AggregateDefinition,
+   AggregateService,
+   ConcurrentModificationError,
++  ConfigurationError,
+   InvalidTransitionError,
+   ListQuery,
+   MemoryAggregateRepository,
+@@ -14,6 +15,8 @@ import {
+ } from '../../src/index.js';
+ import { FixedClock, RESOURCE_DESCRIPTOR, SequentialIds, resourceSchemas } from '../support/fixtures.js';
+ 
++const NO_KINDS = { medical: 0, financial: 0, business: 0, event: 0, legal: 0, housing: 0, community: 0 };
++
+ const admin = Principal.admin();
+ const anonymous = Principal.anonymous();
+ 
+@@ -60,6 +63,28 @@ describe('AggregateService', () => {
+     await expect(service.list(new ListQuery({ status: 'nonsense' }), admin)).rejects.toBeInstanceOf(ValidationError);
+   });
+ 
++  it('counts visible states and approved kinds, leaving rejected records out', async () => {
++    const service = makeService();
++    const submit = async (kind: string, action?: string): Promise<void> => {
++      const { id } = await service.submit({ title: 'Counted', kind });
++      if (action) await service.transition(id, action, admin);
++    };
++    await submit('housing', 'approve');
++    await submit('housing', 'approve');
++    await submit('event', 'approve');
++    await submit('legal');
++    await submit('legal', 'reject');
++    const byKind = { ...NO_KINDS, housing: 2, event: 1 };
++    expect((await service.statistics(anonymous)).toJSON()).toEqual({ approved: 3, byKind });
++    expect((await service.statistics(admin)).toJSON()).toEqual({ approved: 3, pending: 1, byKind });
++  });
++
++  it('refuses statistics for an aggregate that declares none', async () => {
++    const { statistics: _omitted, ...withoutStatistics } = RESOURCE_DESCRIPTOR;
++    const service = new AggregateService(AggregateDefinition.create(withoutStatistics, resourceSchemas()), new MemoryAggregateRepository(), new FixedClock(), new SequentialIds());
++    await expect(service.statistics(admin)).rejects.toBeInstanceOf(ConfigurationError);
++  });
++
+   it('runs transitions for admins, stamping updatedAt', async () => {
+     const clock = new FixedClock();
+     const service = makeService(new MemoryAggregateRepository(), clock);
+diff --git a/vendor/hub-framework/edge/test/unit/descriptor.test.ts b/vendor/hub-framework/edge/test/unit/descriptor.test.ts
+index a5a3fa0..fafdec2 100644
+--- a/vendor/hub-framework/edge/test/unit/descriptor.test.ts
++++ b/vendor/hub-framework/edge/test/unit/descriptor.test.ts
+@@ -11,6 +11,7 @@ describe('parseAggregateDescriptor', () => {
+     expect(RESOURCE_DESCRIPTOR.name).toBe('resource');
+     expect(RESOURCE_DESCRIPTOR.apiName).toBe('api');
+     expect(RESOURCE_DESCRIPTOR.query).toEqual({ search: ['title', 'description'], filters: ['kind'] });
++    expect(RESOURCE_DESCRIPTOR.statistics).toEqual({ states: ['approved', 'pending'], breakdowns: ['kind'] });
+     const [handler] = RESOURCE_DESCRIPTOR.handlers;
+     expect(handler?.methods).toEqual(['GET', 'POST']);
+     expect(handler?.inbound[0]).toMatchObject({ name: 'RequestLogger', precedence: 1, execution: 'sync', onError: 'fail', enabled: true, mustFinish: true });
+@@ -25,6 +26,7 @@ describe('parseAggregateDescriptor', () => {
+     const descriptor = parseAggregateDescriptorYaml(goExample(file));
+     expect(descriptor.apiName).toBe(apiName);
+     expect(descriptor.lifecycle).toEqual(DEFAULT_LIFECYCLE);
++    expect(descriptor).not.toHaveProperty('statistics');
+     expect(descriptor.handlers.length).toBeGreaterThan(0);
+   });
+ 
+@@ -49,6 +51,7 @@ describe('parseAggregateDescriptor', () => {
+           schemaName: 'X',
+           schemaVersion: 'v1',
+           query: { search: ['ti tle'] },
++          statistics: { states: 'approved', breakdowns: ['kind of'] },
+           handlers: [{ methods: ['FETCH'], inbound: [{ name: 'a', type: 'LogWriter', executionType: 'later', precedence: 1.5 }] }],
+         },
+       });
+@@ -63,6 +66,8 @@ describe('parseAggregateDescriptor', () => {
+         'spec.apiName: is required',
+         'spec.isPublic: must be true or false',
+         expect.stringContaining('spec.query.search[0]'),
++        'spec.statistics.states: must be a list',
++        expect.stringContaining('spec.statistics.breakdowns[0]'),
+         expect.stringContaining('"FETCH" is not an HTTP method'),
+         expect.stringContaining('spec.handlers[0].inbound[0].executionType'),
+         'spec.handlers[0].inbound[0].precedence: must be a whole number',
+diff --git a/vendor/hub-framework/edge/test/unit/hub.test.ts b/vendor/hub-framework/edge/test/unit/hub.test.ts
+index c2ed2a3..842f70e 100644
+--- a/vendor/hub-framework/edge/test/unit/hub.test.ts
++++ b/vendor/hub-framework/edge/test/unit/hub.test.ts
+@@ -9,9 +9,11 @@ import {
+   parseAggregateDescriptor,
+ } from '../../src/index.js';
+ import { describeHubContract } from '../support/hub-contract.js';
++import { describeStatisticsContract } from '../support/statistics-contract.js';
+ import { ADMIN_TOKEN, RESOURCE_DESCRIPTOR, RESOURCE_DESCRIPTOR_DOCUMENT, buildResourceHub, request, resourceSchemas } from '../support/fixtures.js';
+ 
+ describeHubContract('Hub with the in-memory repository', () => buildResourceHub(new MemoryAggregateRepository()));
++describeStatisticsContract('Hub with the in-memory repository', () => buildResourceHub(new MemoryAggregateRepository()));
+ 
+ describe('Hub', () => {
+   it('owns the health path and its API names only', () => {
+@@ -70,6 +72,20 @@ describe('Hub', () => {
+     expect((await hub.handle(request('POST', '/api/resource/x/approve', { token: ADMIN_TOKEN }))).status).toBe(404);
+   });
+ 
++  it('serves no stats path for an aggregate without statistics, reading "stats" as an id', async () => {
++    const { statistics: _omitted, ...withoutStatistics } = RESOURCE_DESCRIPTOR;
++    const hub = Hub.create({
++      descriptors: [withoutStatistics],
++      schemas: resourceSchemas(),
++      repositories: new RepositoryRegistry().register('Test', () => new MemoryAggregateRepository()),
++      authenticator: new BearerTokenAuthenticator(ADMIN_TOKEN),
++      logger: new MemoryLogger(),
++    });
++    const response = await hub.handle(request('GET', '/api/resource/stats', { token: ADMIN_TOKEN }));
++    expect(response.status).toBe(404);
++    expect(await response.json()).toEqual({ error: 'not_found' });
++  });
++
+   it('refuses misconfiguration at assembly time', () => {
+     const base = {
+       schemas: resourceSchemas(),
+@@ -81,5 +97,7 @@ describe('Hub', () => {
+     expect(() => Hub.create({ ...base, descriptors: [badQuery] })).toThrow(/not a property/u);
+     const badTarget = { ...RESOURCE_DESCRIPTOR, handlers: RESOURCE_DESCRIPTOR.handlers.map((handler) => ({ ...handler, target: { ...handler.target, type: 'Nope' } })) };
+     expect(() => Hub.create({ ...base, descriptors: [badTarget] })).toThrow(/unknown type "Nope"/u);
++    const badStatistics = { ...RESOURCE_DESCRIPTOR, statistics: { states: ['archived'], breakdowns: ['title'] } };
++    expect(() => Hub.create({ ...base, descriptors: [badStatistics] })).toThrow(/invalid statistics/u);
+   });
+ });
+diff --git a/vendor/hub-framework/edge/test/unit/operation-table.test.ts b/vendor/hub-framework/edge/test/unit/operation-table.test.ts
+new file mode 100644
+index 0000000..bc43cd7
+--- /dev/null
++++ b/vendor/hub-framework/edge/test/unit/operation-table.test.ts
+@@ -0,0 +1,44 @@
++import { describe, expect, it } from 'vitest';
++import { OperationTable, PathRouter, type HttpMethod, type HttpResult, type Operation, type RouteShape } from '../../src/index.js';
++
++/** An operation that only says who it is. */
++function operation(name: string, shape: RouteShape, method: HttpMethod, segment?: string): Operation {
++  return {
++    shape,
++    method,
++    ...(segment === undefined ? {} : { segment }),
++    execute: async (): Promise<HttpResult> => ({ status: 200, body: { name } }),
++  };
++}
++
++const route = (path: string) => {
++  const match = new PathRouter().match(path);
++  if (!match) throw new Error(`${path} does not route`);
++  return match;
++};
++
++const table = new OperationTable()
++  .add(operation('list', 'collection', 'GET'))
++  .add(operation('submit', 'collection', 'POST'))
++  .add(operation('get', 'item', 'GET'))
++  .add(operation('stats', 'item', 'GET', 'stats'))
++  .add(operation('transition', 'action', 'POST'));
++
++const nameOf = async (found: Operation | undefined): Promise<unknown> => (found ? (await found.execute({} as never)).body : undefined);
++
++describe('OperationTable', () => {
++  it('prefers an operation pinned to the last segment over the shape-wide one', async () => {
++    expect(await nameOf(table.find(route('/api/resource/stats'), 'GET'))).toEqual({ name: 'stats' });
++    expect(await nameOf(table.find(route('/api/resource/6f1c2b9e'), 'GET'))).toEqual({ name: 'get' });
++    expect(await nameOf(table.find(route('/api/resource'), 'GET'))).toEqual({ name: 'list' });
++    expect(await nameOf(table.find(route('/api/resource/stats/approve'), 'POST'))).toEqual({ name: 'transition' });
++  });
++
++  it('reports the methods of the slot a route lands in', () => {
++    expect(table.allowed(route('/api/resource'))).toEqual(['GET', 'POST']);
++    expect(table.allowed(route('/api/resource/stats'))).toEqual(['GET']);
++    expect(table.find(route('/api/resource/stats'), 'POST')).toBeUndefined();
++    expect(table.allowed(route('/api/resource/x/approve'))).toEqual(['POST']);
++    expect(new OperationTable().allowed(route('/api/resource'))).toEqual([]);
++  });
++});
+diff --git a/vendor/hub-framework/edge/test/unit/statistics.test.ts b/vendor/hub-framework/edge/test/unit/statistics.test.ts
+new file mode 100644
+index 0000000..49c37c1
+--- /dev/null
++++ b/vendor/hub-framework/edge/test/unit/statistics.test.ts
+@@ -0,0 +1,94 @@
++import { describe, expect, it } from 'vitest';
++import { AggregateStatistics, Breakdown, ConfigurationError, Lifecycle, StatisticsDefinition, Tally, TallyQuery } from '../../src/index.js';
++import { RESOURCE_DESCRIPTOR, RESOURCE_SCHEMA } from '../support/fixtures.js';
++
++const lifecycle = Lifecycle.fromSpec(RESOURCE_DESCRIPTOR.lifecycle);
++const properties = RESOURCE_SCHEMA['properties'] as Record<string, unknown>;
++const KINDS = ['medical', 'financial', 'business', 'event', 'legal', 'housing', 'community'];
++
++function problemsOf(build: () => unknown): readonly string[] {
++  try {
++    build();
++  } catch (error) {
++    expect(error).toBeInstanceOf(ConfigurationError);
++    return (error as ConfigurationError).problems;
++  }
++  throw new Error('expected a ConfigurationError');
++}
++
++describe('TallyQuery and Tally', () => {
++  it('names the statuses once each and how to group', () => {
++    const query = TallyQuery.byField('kind', ['approved', 'approved', 'pending']);
++    expect(query.statuses).toEqual(['approved', 'pending']);
++    expect(query.grouping).toEqual({ by: 'field', field: 'kind' });
++    expect(TallyQuery.byStatus(['pending']).grouping).toEqual({ by: 'status' });
++  });
++
++  it('counts 0 for keys nobody has', () => {
++    const tally = new Tally([['medical', 3]]);
++    expect(tally.count('medical')).toBe(3);
++    expect(tally.count('legal')).toBe(0);
++    expect(tally.keys).toEqual(['medical']);
++    expect(Tally.EMPTY.keys).toEqual([]);
++  });
++});
++
++describe('Breakdown', () => {
++  it('lists every allowed value in schema order and drops values outside it', () => {
++    const breakdown = new Breakdown('kind', ['medical', 'legal']);
++    expect(breakdown.key).toBe('byKind');
++    const counts = breakdown.countsFrom(new Tally([['legal', 2], ['spaceship', 9]]));
++    expect(counts.key).toBe('byKind');
++    expect(counts.toJSON()).toEqual({ medical: 0, legal: 2 });
++    expect([...counts.counts.keys()]).toEqual(['medical', 'legal']);
++  });
++});
++
++describe('StatisticsDefinition', () => {
++  it('reads states, enum breakdowns and the public states breakdowns count', () => {
++    const statistics = StatisticsDefinition.fromSpec({ states: ['approved', 'pending'], breakdowns: ['kind'] }, lifecycle, properties);
++    expect(statistics.states).toEqual(['approved', 'pending']);
++    expect(statistics.breakdownStates).toEqual(['approved']);
++    expect(statistics.breakdowns.map((breakdown) => [breakdown.field, breakdown.values])).toEqual([['kind', KINDS]]);
++  });
++
++  it('allows states without breakdowns, even non-public ones only', () => {
++    const statistics = StatisticsDefinition.fromSpec({ states: ['pending'], breakdowns: [] }, lifecycle, properties);
++    expect(statistics.breakdownStates).toEqual([]);
++  });
++
++  it('reports every problem at once', () => {
++    const problems = problemsOf(() => StatisticsDefinition.fromSpec({ states: ['pending', 'archived'], breakdowns: ['title', 'nickname'] }, lifecycle, properties));
++    expect(problems).toEqual([
++      'statistics state "archived" is not in the lifecycle\'s states',
++      'statistics breakdown "title" must be a schema property with a string enum',
++      'statistics breakdown "nickname" must be a schema property with a string enum',
++      'statistics breakdowns need at least one public state in statistics.states',
++    ]);
++  });
++
++  it('refuses an empty block and answer keys that clash', () => {
++    expect(problemsOf(() => StatisticsDefinition.fromSpec({ states: [], breakdowns: [] }, lifecycle, properties))).toEqual([
++      'statistics must list at least one state or breakdown',
++    ]);
++    const clashing = Lifecycle.fromSpec({ initial: 'byKind', states: ['byKind', 'approved'], public: ['approved'], transitions: [] });
++    expect(problemsOf(() => StatisticsDefinition.fromSpec({ states: ['approved', 'byKind', 'approved'], breakdowns: ['kind'] }, clashing, properties))).toEqual([
++      'statistics answer key "approved" is used twice',
++      'statistics answer key "byKind" is used twice',
++    ]);
++  });
++});
++
++describe('AggregateStatistics', () => {
++  it('answers states in order, then each breakdown under its key', () => {
++    const statistics = new AggregateStatistics(
++      [
++        ['approved', 3],
++        ['pending', 1],
++      ],
++      [new Breakdown('kind', ['medical', 'legal']).countsFrom(new Tally([['medical', 3]]))],
++    );
++    expect(statistics.toJSON()).toEqual({ approved: 3, pending: 1, byKind: { medical: 3, legal: 0 } });
++    expect(Object.keys(statistics.toJSON())).toEqual(['approved', 'pending', 'byKind']);
++  });
++});

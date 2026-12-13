@@ -1,0 +1,50 @@
+id: fix-bug
+title: "Bug: searching for several words returns resources that match only one of them"
+prompt: |
+  A member reported this through the feedback form:
+
+  > When I search the directory for "youth shelter" I get the youth soccer league and a family
+  > shelter, neither of which is what I want. It used to show only places that mention both words.
+  > Searching for a single word seems fine.
+
+  The documented behaviour of the HTTP API is: `GET /api/resource?q=<words>` returns approved
+  resources whose title or description contains **every** word, ignoring case (this is the HTTP
+  contract; where its README lives is listed under "Where things live").
+
+  Find the cause and fix it. Searching with one word, the `kind` filter, newest-first order and
+  everything else must keep working.
+
+  Done when `GET /api/resource?q=youth%20shelter` returns only approved resources whose title or
+  description contains both "youth" and "shelter", and every existing test passes.
+hints:
+  a: |
+    - A list request goes `apps/queerglobal/internal/httpapi` (query parsing, `query.go`) ->
+      `apps/queerglobal/internal/directory` (use cases) -> `apps/queerglobal/internal/store` (repository)
+      -> the hub's document store `adapter/repository/document` (SQLite adapter in
+      `adapter/repository/document/sqlitestore`).
+    - The contract text is in `conformance/README.md`.
+  b: |
+    - A list request goes through the hub library in `vendor/hub-framework/edge/src`: `http/` (routing)
+      -> `service/query-parser.ts` and `service/aggregate-service.ts` -> the repository
+      (`persistence/d1/` in the Worker, `persistence/memory/` in some tests).
+    - The contract text is in `vendor/hub-framework/conformance/README.md`.
+seededBug:
+  a: bugs/stack-a.patch
+  b: bugs/stack-b.patch
+hiddenCases: cases
+baseline:
+  originalFailures:
+    a: [08-search-and-filter.yaml]
+    b: [08-search-and-filter.yaml]
+    reference: [08-search-and-filter.yaml]
+  ownTestsPass:
+    a: false
+    b: false
+notes: |
+  The same behavioural bug is seeded in the same layer on both stacks: the storage adapter joins
+  the per-word conditions with OR instead of AND (Go: sqlitestore whereClause; B: the D1
+  repository's list). On both stacks the stack's own storage tests catch it
+  (Go: TestFindFiltersSearchesAndOrdersNewestFirst in sqlitestore; B: the edge repository
+  contract run against D1 in edge integration tests), and original case 08 fails because its
+  two-word search also matches the other resource. So the baseline fails own tests on both stacks
+  equally, which is a fair pointer for a solver who runs the tests first.

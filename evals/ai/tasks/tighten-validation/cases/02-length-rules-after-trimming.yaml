@@ -1,0 +1,20 @@
+name: the length rules apply to the trimmed title
+steps:
+  - name: a padded valid title is accepted and trimmed
+    request: { method: POST, path: /api/resource, json: { title: "   Legal clinic ${RUN_ID}   ", kind: legal } }
+    expect: { status: 201, json: { title: "Legal clinic ${RUN_ID}" } }
+  - name: two characters with padding is refused
+    request: { method: POST, path: /api/resource, json: { title: "  ab  ", kind: legal } }
+    expect: { status: 400, json: { error: validation, details: { $type: array, $minLength: 1 } } }
+  - name: only spaces is refused
+    request: { method: POST, path: /api/resource, json: { title: "      ", kind: legal } }
+    expect: { status: 400, json: { error: validation, details: { $type: array, $minLength: 1 } } }
+  - name: only tabs and line breaks is refused
+    request: { method: POST, path: /api/resource, json: { title: "\t\n\t\n", kind: legal } }
+    expect: { status: 400, json: { error: validation, details: { $type: array, $minLength: 1 } } }
+  - name: 200 characters with padding is accepted (the limit applies after trimming)
+    request: { method: POST, path: /api/resource, json: { title: "  AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA  ", kind: legal } }
+    expect: { status: 201, json: { title: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" } }
+  - name: 201 characters is still refused
+    request: { method: POST, path: /api/resource, json: { title: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", kind: legal } }
+    expect: { status: 400, json: { error: validation } }

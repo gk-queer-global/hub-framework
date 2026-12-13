@@ -1,0 +1,86 @@
+name: QueerGlobal hub
+
+# The Resource directory app (apps/queerglobal) on the Go hub: unit and
+# integration tests, then the end-to-end layer that builds the real binary and
+# runs the shared conformance suite against it.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "apps/queerglobal/**"
+      - "adapter/**"
+      - "api/**"
+      - "core/**"
+      - "service/**"
+      - "aggregates/resource/**"
+      - "conformance/**"
+      - "go.mod"
+      - "go.sum"
+      - ".github/workflows/queerglobal.yml"
+  pull_request:
+    paths:
+      - "apps/queerglobal/**"
+      - "adapter/**"
+      - "api/**"
+      - "core/**"
+      - "service/**"
+      - "aggregates/resource/**"
+      - "conformance/**"
+      - "go.mod"
+      - "go.sum"
+      - ".github/workflows/queerglobal.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: unit + integration
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - run: go test -race -count=1 ./apps/queerglobal/... ./adapter/repository/document/... ./adapter/handler/middleware/... ./core/... ./service/target/route/... ./service/task/builtin/...
+
+  conformance:
+    name: end-to-end conformance (real binary)
+    runs-on: ubuntu-latest
+    needs: test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: conformance/runner/package-lock.json
+      - run: npm ci
+        working-directory: conformance/runner
+      - run: go test -tags e2e -count=1 -v ./apps/queerglobal/e2e/...
+
+  docker:
+    name: docker image smoke test
+    runs-on: ubuntu-latest
+    needs: test
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -f apps/queerglobal/Dockerfile -t queerglobal-hub .
+      - run: docker run -d --name qg -p 8080:8080 -e ADMIN_TOKEN=ci-admin-token queerglobal-hub
+      - run: curl -fsS --retry 10 --retry-delay 2 --retry-all-errors http://localhost:8080/health
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm ci
+        working-directory: conformance/runner
+      - run: ADMIN_TOKEN=ci-admin-token node bin/conformance.ts --base-url http://localhost:8080 --cases ../cases --report report.json
+        working-directory: conformance/runner
+      - if: always()
+        run: docker logs qg

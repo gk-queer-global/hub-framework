@@ -1,0 +1,733 @@
+diff --git a/aggregates/resource/README.md b/aggregates/resource/README.md
+index e3a020e..eec6f92 100644
+--- a/aggregates/resource/README.md
++++ b/aggregates/resource/README.md
+@@ -2,6 +2,6 @@
+ 
+ The one aggregate both hub versions implement for the prototype comparison.
+ 
+-- `resource.schema.json`: what a member may submit (JSON Schema draft 2020-12). Unknown fields are refused, so a member cannot set `id`, `status` or timestamps.
++- `resource.schema.json`: what a member may submit (JSON Schema draft 2020-12). Unknown fields are refused, so a member cannot set `id`, `status` or timestamps. Optional fields: `location`, `link` (https), `description` and `contactEmail` (an email address, at most 254 characters).
+ - Stored record = submission + `id` (UUID string), `status` (`pending`, `approved` or `rejected`), `createdAt` and `updatedAt` (RFC 3339 UTC).
+ - Behaviour is defined by the HTTP contract in [`../../conformance/README.md`](../../conformance/README.md) and checked by the cases in [`../../conformance/cases`](../../conformance/cases).
+diff --git a/aggregates/resource/resource.schema.json b/aggregates/resource/resource.schema.json
+index 12a0888..1fa287c 100644
+--- a/aggregates/resource/resource.schema.json
++++ b/aggregates/resource/resource.schema.json
+@@ -14,6 +14,7 @@
+     },
+     "location": { "type": "string", "maxLength": 200 },
+     "link": { "type": "string", "format": "uri", "pattern": "^https://", "maxLength": 2048 },
+-    "description": { "type": "string", "maxLength": 5000 }
++    "description": { "type": "string", "maxLength": 5000 },
++    "contactEmail": { "type": "string", "format": "email", "maxLength": 254 }
+   }
+ }
+diff --git a/apps/queerglobal/internal/app/app_test.go b/apps/queerglobal/internal/app/app_test.go
+index 5ce1b20..886d696 100644
+--- a/apps/queerglobal/internal/app/app_test.go
++++ b/apps/queerglobal/internal/app/app_test.go
+@@ -178,6 +178,38 @@ func TestSubmitModerateAndBrowse(t *testing.T) {
+ 	assert.Equal(t, "not_pending", conflict.body["error"])
+ }
+ 
++func TestContactEmailIsReturnedEverywhere(t *testing.T) {
++	_, c := startApp(t, filepath.Join(t.TempDir(), "qg.db"))
++
++	created := c.do(http.MethodPost, "/api/resource", "", map[string]string{
++		"title": "Trans legal aid", "kind": "legal", "contactEmail": "help@example.org",
++	})
++	require.Equal(t, http.StatusCreated, created.status, created.raw)
++	assert.Equal(t, "help@example.org", created.body["contactEmail"])
++	id := created.body["id"].(string)
++	require.Equal(t, http.StatusOK, c.do(http.MethodPost, "/api/resource/"+id+"/approve", adminToken, nil).status)
++
++	assert.Equal(t, "help@example.org", c.do(http.MethodGet, "/api/resource/"+id, "", nil).body["contactEmail"])
++	items := c.do(http.MethodGet, "/api/resource", "", nil).body["items"].([]any)
++	require.Len(t, items, 1)
++	assert.Equal(t, "help@example.org", items[0].(map[string]any)["contactEmail"])
++
++	without := c.do(http.MethodGet, "/api/resource/"+c.submit("Pride picnic", "event", ""), adminToken, nil)
++	assert.NotContains(t, without.body, "contactEmail", "the field stays optional")
++
++	longest := c.do(http.MethodPost, "/api/resource", "", map[string]string{"title": "Long address", "kind": "event", "contactEmail": contactEmailOfLength(254)})
++	require.Equal(t, http.StatusCreated, longest.status, longest.raw)
++	assert.Equal(t, contactEmailOfLength(254), longest.body["contactEmail"])
++}
++
++// contactEmailOfLength returns a well-formed address of length characters
++// (198 to 260): a 64-character local part and a domain of labels no longer
++// than 63 characters, so only the length rule can refuse it.
++func contactEmailOfLength(length int) string {
++	lastLabel := length - len("@") - 64 - 2*(63+len(".")) - len(".org")
++	return strings.Repeat("a", 64) + "@" + strings.Repeat("b", 63) + "." + strings.Repeat("c", 63) + "." + strings.Repeat("d", lastLabel) + ".org"
++}
++
+ func TestRejectedStaysHidden(t *testing.T) {
+ 	_, c := startApp(t, filepath.Join(t.TempDir(), "qg.db"))
+ 	id := c.submit("Spam listing", "community", "")
+@@ -216,6 +248,12 @@ func TestValidationErrors(t *testing.T) {
+ 		map[string]any{"title": "Chosen id", "kind": "event", "id": "00000000-0000-0000-0000-000000000000"},
+ 		"not json",
+ 		map[string]any{"title": "No host", "kind": "event", "link": "https://"},
++		map[string]any{"title": "Bad email", "kind": "event", "contactEmail": "help.example.org"},
++		map[string]any{"title": "Named email", "kind": "event", "contactEmail": "Help <help@example.org>"},
++		map[string]any{"title": "Empty email", "kind": "event", "contactEmail": ""},
++		map[string]any{"title": "Number email", "kind": "event", "contactEmail": 42},
++		map[string]any{"title": "Null email", "kind": "event", "contactEmail": nil},
++		map[string]any{"title": "Long email", "kind": "event", "contactEmail": contactEmailOfLength(255)},
+ 	} {
+ 		r := c.do(http.MethodPost, "/api/resource", "", body)
+ 		assert.Equal(t, http.StatusBadRequest, r.status, "%v", body)
+diff --git a/apps/queerglobal/internal/httpapi/target_test.go b/apps/queerglobal/internal/httpapi/target_test.go
+index 7994591..a1b5daf 100644
+--- a/apps/queerglobal/internal/httpapi/target_test.go
++++ b/apps/queerglobal/internal/httpapi/target_test.go
+@@ -61,7 +61,7 @@ func (f *fakeUseCases) Reject(_ context.Context, actor security.Principal, id re
+ 
+ func sampleResource(t *testing.T) *resource.Resource {
+ 	t.Helper()
+-	s, err := resource.NewSubmission(resource.SubmissionInput{Title: "Clinic", Kind: "medical", Link: "https://example.org"})
++	s, err := resource.NewSubmission(resource.SubmissionInput{Title: "Clinic", Kind: "medical", Link: "https://example.org", ContactEmail: "help@example.org"})
+ 	require.NoError(t, err)
+ 	return resource.New("22222222-2222-4222-8222-222222222222", s, time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC))
+ }
+@@ -94,8 +94,24 @@ func TestSubmitAnswers201WithView(t *testing.T) {
+ 		"createdAt":"2026-01-02T03:04:05.006Z","updatedAt":"2026-01-02T03:04:05.006Z"}`, string(response.GetBody()))
+ }
+ 
++func TestSubmitReturnsContactEmail(t *testing.T) {
++	response, err := call(t, &fakeUseCases{}, entity.HTTPMethodPOST, "/api/resource", `{"title":"Clinic","kind":"medical","contactEmail":"help@example.org"}`, security.Anonymous)
++	require.NoError(t, err)
++
++	var view ResourceView
++	require.NoError(t, json.Unmarshal(response.GetBody(), &view))
++	assert.Equal(t, "help@example.org", view.ContactEmail)
++}
++
+ func TestSubmitRejectsBadBodies(t *testing.T) {
+-	for _, body := range []string{`not json`, `{"title":"Clinic","kind":"medical","status":"approved"}`, `{"title":"ab","kind":"medical"}`, `{"title":"Clinic","kind":"medical"}{}`} {
++	for _, body := range []string{
++		`not json`,
++		`{"title":"Clinic","kind":"medical","status":"approved"}`,
++		`{"title":"ab","kind":"medical"}`,
++		`{"title":"Clinic","kind":"medical"}{}`,
++		`{"title":"Clinic","kind":"medical","contactEmail":"help.example.org"}`,
++		`{"title":"Clinic","kind":"medical","contactEmail":42}`,
++	} {
+ 		code, errBody := status(t, func() error {
+ 			_, err := call(t, &fakeUseCases{}, entity.HTTPMethodPOST, "/api/resource", body, security.Anonymous)
+ 			return err
+@@ -120,6 +136,7 @@ func TestListPassesCriteriaAndPrincipal(t *testing.T) {
+ 	assert.Equal(t, 1, view.Total)
+ 	assert.Equal(t, "Clinic", view.Items[0].Title)
+ 	assert.Equal(t, "https://example.org", view.Items[0].Link)
++	assert.Equal(t, "help@example.org", view.Items[0].ContactEmail)
+ }
+ 
+ func TestListBadQueryIs400(t *testing.T) {
+diff --git a/apps/queerglobal/internal/httpapi/view.go b/apps/queerglobal/internal/httpapi/view.go
+index a001460..7306422 100644
+--- a/apps/queerglobal/internal/httpapi/view.go
++++ b/apps/queerglobal/internal/httpapi/view.go
+@@ -9,15 +9,16 @@ const timeLayout = "2006-01-02T15:04:05.000Z07:00"
+ 
+ // ResourceView is the JSON representation of a resource in responses.
+ type ResourceView struct {
+-	ID          string `json:"id"`
+-	Title       string `json:"title"`
+-	Kind        string `json:"kind"`
+-	Location    string `json:"location,omitempty"`
+-	Link        string `json:"link,omitempty"`
+-	Description string `json:"description,omitempty"`
+-	Status      string `json:"status"`
+-	CreatedAt   string `json:"createdAt"`
+-	UpdatedAt   string `json:"updatedAt"`
++	ID           string `json:"id"`
++	Title        string `json:"title"`
++	Kind         string `json:"kind"`
++	Location     string `json:"location,omitempty"`
++	Link         string `json:"link,omitempty"`
++	Description  string `json:"description,omitempty"`
++	ContactEmail string `json:"contactEmail,omitempty"`
++	Status       string `json:"status"`
++	CreatedAt    string `json:"createdAt"`
++	UpdatedAt    string `json:"updatedAt"`
+ }
+ 
+ // ListView is the JSON representation of a listing.
+@@ -30,15 +31,16 @@ type ListView struct {
+ func NewResourceView(item *resource.Resource) ResourceView {
+ 	submission := item.Submission()
+ 	return ResourceView{
+-		ID:          item.ID().String(),
+-		Title:       submission.Title(),
+-		Kind:        submission.Kind().String(),
+-		Location:    submission.Location(),
+-		Link:        submission.Link(),
+-		Description: submission.Description(),
+-		Status:      item.Status().String(),
+-		CreatedAt:   item.CreatedAt().UTC().Format(timeLayout),
+-		UpdatedAt:   item.UpdatedAt().UTC().Format(timeLayout),
++		ID:           item.ID().String(),
++		Title:        submission.Title(),
++		Kind:         submission.Kind().String(),
++		Location:     submission.Location(),
++		Link:         submission.Link(),
++		Description:  submission.Description(),
++		ContactEmail: submission.ContactEmail().String(),
++		Status:       item.Status().String(),
++		CreatedAt:    item.CreatedAt().UTC().Format(timeLayout),
++		UpdatedAt:    item.UpdatedAt().UTC().Format(timeLayout),
+ 	}
+ }
+ 
+@@ -54,9 +56,10 @@ func NewListView(listing resource.Listing) ListView {
+ // submissionBody is the JSON a member posts. Unknown fields are refused when
+ // decoding, so the body cannot set id, status or timestamps.
+ type submissionBody struct {
+-	Title       string `json:"title"`
+-	Kind        string `json:"kind"`
+-	Location    string `json:"location"`
+-	Link        string `json:"link"`
+-	Description string `json:"description"`
++	Title        string `json:"title"`
++	Kind         string `json:"kind"`
++	Location     string `json:"location"`
++	Link         string `json:"link"`
++	Description  string `json:"description"`
++	ContactEmail string `json:"contactEmail"`
+ }
+diff --git a/apps/queerglobal/internal/resource/contact_email.go b/apps/queerglobal/internal/resource/contact_email.go
+new file mode 100644
+index 0000000..c4026a3
+--- /dev/null
++++ b/apps/queerglobal/internal/resource/contact_email.go
+@@ -0,0 +1,36 @@
++package resource
++
++import (
++	"errors"
++	"fmt"
++	"net/mail"
++	"unicode/utf8"
++)
++
++// ContactEmail is an email address people can use to reach the organisation
++// behind a resource. The zero value means the member left none.
++type ContactEmail string
++
++// ParseContactEmail validates text as a contact email address. Empty text is
++// the absent value and returns the zero ContactEmail. Anything else must be
++// a bare address (no display name, no surrounding spaces) of at most
++// ContactEmailMaxLength characters.
++func ParseContactEmail(text string) (ContactEmail, error) {
++	if text == "" {
++		return "", nil
++	}
++	if utf8.RuneCountInString(text) > ContactEmailMaxLength {
++		return "", fmt.Errorf("contactEmail must be at most %d characters", ContactEmailMaxLength)
++	}
++	parsed, err := mail.ParseAddress(text)
++	if err != nil || parsed.Name != "" || parsed.Address != text {
++		return "", errors.New("contactEmail must be a valid email address")
++	}
++	return ContactEmail(text), nil
++}
++
++// IsZero reports whether no contact email was given.
++func (e ContactEmail) IsZero() bool { return e == "" }
++
++// String implements fmt.Stringer.
++func (e ContactEmail) String() string { return string(e) }
+diff --git a/apps/queerglobal/internal/resource/contact_email_test.go b/apps/queerglobal/internal/resource/contact_email_test.go
+new file mode 100644
+index 0000000..c4075b8
+--- /dev/null
++++ b/apps/queerglobal/internal/resource/contact_email_test.go
+@@ -0,0 +1,69 @@
++package resource
++
++import (
++	"strings"
++	"testing"
++
++	"github.com/stretchr/testify/assert"
++	"github.com/stretchr/testify/require"
++)
++
++// longestContactEmail is a valid address of exactly ContactEmailMaxLength
++// characters: a 64-character local part and a domain of 63-character labels.
++func longestContactEmail() string {
++	domain := strings.Repeat("b", 63) + "." + strings.Repeat("c", 63) + "." + strings.Repeat("d", 57) + ".org"
++	return strings.Repeat("a", 64) + "@" + domain
++}
++
++func TestParseContactEmailAcceptsBareAddresses(t *testing.T) {
++	for _, text := range []string{"help@example.org", "first.last+tag@sub.example.co.uk", "o'brien@example.org", longestContactEmail()} {
++		parsed, err := ParseContactEmail(text)
++		require.NoError(t, err, text)
++		assert.Equal(t, text, parsed.String())
++		assert.False(t, parsed.IsZero())
++	}
++	require.Len(t, longestContactEmail(), ContactEmailMaxLength)
++}
++
++func TestParseContactEmailTreatsEmptyAsAbsent(t *testing.T) {
++	parsed, err := ParseContactEmail("")
++	require.NoError(t, err)
++	assert.True(t, parsed.IsZero())
++	assert.Empty(t, parsed.String())
++}
++
++func TestParseContactEmailRefusesInvalidAddresses(t *testing.T) {
++	cases := map[string]string{
++		"no at sign":         "help.example.org",
++		"no local part":      "@example.org",
++		"no domain":          "help@",
++		"two at signs":       "help@@example.org",
++		"display name":       "Help Desk <help@example.org>",
++		"angle brackets":     "<help@example.org>",
++		"surrounding spaces": " help@example.org ",
++		"inner space":        "help desk@example.org",
++		"blank":              "   ",
++		"list":               "a@example.org, b@example.org",
++	}
++	for name, text := range cases {
++		t.Run(name, func(t *testing.T) {
++			_, err := ParseContactEmail(text)
++			require.Error(t, err)
++			assert.Contains(t, err.Error(), "valid email address")
++		})
++	}
++}
++
++func TestParseContactEmailRefusesOverlongAddresses(t *testing.T) {
++	_, err := ParseContactEmail("a" + longestContactEmail())
++	require.Error(t, err)
++	assert.Contains(t, err.Error(), "at most 254 characters")
++}
++
++func TestContactEmailLengthCountsCharactersNotBytes(t *testing.T) {
++	text := strings.Repeat("ü", 64) + longestContactEmail()[64:]
++	require.Equal(t, ContactEmailMaxLength, len([]rune(text)))
++	require.Greater(t, len(text), ContactEmailMaxLength)
++	_, err := ParseContactEmail(text)
++	assert.NoError(t, err, "254 characters, more than 254 bytes")
++}
+diff --git a/apps/queerglobal/internal/resource/resource.go b/apps/queerglobal/internal/resource/resource.go
+index 56142cb..5191a8c 100644
+--- a/apps/queerglobal/internal/resource/resource.go
++++ b/apps/queerglobal/internal/resource/resource.go
+@@ -25,27 +25,29 @@ func New(id ID, submission Submission, now time.Time) *Resource {
+ 
+ // Snapshot is the plain-data form of a Resource, for storage adapters.
+ type Snapshot struct {
+-	ID          ID
+-	Title       string
+-	Kind        Kind
+-	Location    string
+-	Link        string
+-	Description string
+-	Status      Status
+-	CreatedAt   time.Time
+-	UpdatedAt   time.Time
+-	Version     int64 // storage version, for optimistic concurrency
++	ID           ID
++	Title        string
++	Kind         Kind
++	Location     string
++	Link         string
++	Description  string
++	ContactEmail ContactEmail
++	Status       Status
++	CreatedAt    time.Time
++	UpdatedAt    time.Time
++	Version      int64 // storage version, for optimistic concurrency
+ }
+ 
+ // Restore rebuilds a resource from a snapshot, re-validating it so corrupt
+ // rows cannot enter the domain.
+ func Restore(snapshot Snapshot) (*Resource, error) {
+ 	submission, err := NewSubmission(SubmissionInput{
+-		Title:       snapshot.Title,
+-		Kind:        string(snapshot.Kind),
+-		Location:    snapshot.Location,
+-		Link:        snapshot.Link,
+-		Description: snapshot.Description,
++		Title:        snapshot.Title,
++		Kind:         string(snapshot.Kind),
++		Location:     snapshot.Location,
++		Link:         snapshot.Link,
++		Description:  snapshot.Description,
++		ContactEmail: snapshot.ContactEmail.String(),
+ 	})
+ 	if err != nil {
+ 		return nil, fmt.Errorf("restore resource %s: %w", snapshot.ID, err)
+@@ -66,16 +68,17 @@ func Restore(snapshot Snapshot) (*Resource, error) {
+ // Snapshot returns the plain-data form of the resource.
+ func (r *Resource) Snapshot() Snapshot {
+ 	return Snapshot{
+-		ID:          r.id,
+-		Title:       r.submission.Title(),
+-		Kind:        r.submission.Kind(),
+-		Location:    r.submission.Location(),
+-		Link:        r.submission.Link(),
+-		Description: r.submission.Description(),
+-		Status:      r.status,
+-		CreatedAt:   r.createdAt,
+-		UpdatedAt:   r.updatedAt,
+-		Version:     r.version,
++		ID:           r.id,
++		Title:        r.submission.Title(),
++		Kind:         r.submission.Kind(),
++		Location:     r.submission.Location(),
++		Link:         r.submission.Link(),
++		Description:  r.submission.Description(),
++		ContactEmail: r.submission.ContactEmail(),
++		Status:       r.status,
++		CreatedAt:    r.createdAt,
++		UpdatedAt:    r.updatedAt,
++		Version:      r.version,
+ 	}
+ }
+ 
+diff --git a/apps/queerglobal/internal/resource/resource_test.go b/apps/queerglobal/internal/resource/resource_test.go
+index 4264709..ed718ba 100644
+--- a/apps/queerglobal/internal/resource/resource_test.go
++++ b/apps/queerglobal/internal/resource/resource_test.go
+@@ -13,7 +13,7 @@ import (
+ var t0 = time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC)
+ 
+ func validInput() SubmissionInput {
+-	return SubmissionInput{Title: "Trans health clinic", Kind: "medical", Location: "Albany, NY", Link: "https://example.org/clinic", Description: "Walk-in care"}
++	return SubmissionInput{Title: "Trans health clinic", Kind: "medical", Location: "Albany, NY", Link: "https://example.org/clinic", Description: "Walk-in care", ContactEmail: "help@example.org"}
+ }
+ 
+ func mustSubmission(t *testing.T, input SubmissionInput) Submission {
+@@ -42,9 +42,11 @@ func TestNewSubmissionAcceptsValidInput(t *testing.T) {
+ 	assert.Equal(t, "Albany, NY", submission.Location())
+ 	assert.Equal(t, "https://example.org/clinic", submission.Link())
+ 	assert.Equal(t, "Walk-in care", submission.Description())
++	assert.Equal(t, ContactEmail("help@example.org"), submission.ContactEmail())
+ 
+ 	minimal := mustSubmission(t, SubmissionInput{Title: "abc", Kind: "event"})
+ 	assert.Empty(t, minimal.Link())
++	assert.True(t, minimal.ContactEmail().IsZero())
+ }
+ 
+ func TestNewSubmissionRejectsEachRule(t *testing.T) {
+@@ -53,15 +55,18 @@ func TestNewSubmissionRejectsEachRule(t *testing.T) {
+ 		mutate func(*SubmissionInput)
+ 		field  string
+ 	}{
+-		"missing title":    {func(i *SubmissionInput) { i.Title = "  " }, "/title"},
+-		"short title":      {func(i *SubmissionInput) { i.Title = "ab" }, "/title"},
+-		"long title":       {func(i *SubmissionInput) { i.Title = long(201) }, "/title"},
+-		"unknown kind":     {func(i *SubmissionInput) { i.Kind = "spaceship" }, "/kind"},
+-		"long location":    {func(i *SubmissionInput) { i.Location = long(201) }, "/location"},
+-		"http link":        {func(i *SubmissionInput) { i.Link = "http://example.org" }, "/link"},
+-		"hostless link":    {func(i *SubmissionInput) { i.Link = "https://" }, "/link"},
+-		"long link":        {func(i *SubmissionInput) { i.Link = "https://e.org/" + long(2048) }, "/link"},
+-		"long description": {func(i *SubmissionInput) { i.Description = long(5001) }, "/description"},
++		"missing title":         {func(i *SubmissionInput) { i.Title = "  " }, "/title"},
++		"short title":           {func(i *SubmissionInput) { i.Title = "ab" }, "/title"},
++		"long title":            {func(i *SubmissionInput) { i.Title = long(201) }, "/title"},
++		"unknown kind":          {func(i *SubmissionInput) { i.Kind = "spaceship" }, "/kind"},
++		"long location":         {func(i *SubmissionInput) { i.Location = long(201) }, "/location"},
++		"http link":             {func(i *SubmissionInput) { i.Link = "http://example.org" }, "/link"},
++		"hostless link":         {func(i *SubmissionInput) { i.Link = "https://" }, "/link"},
++		"long link":             {func(i *SubmissionInput) { i.Link = "https://e.org/" + long(2048) }, "/link"},
++		"long description":      {func(i *SubmissionInput) { i.Description = long(5001) }, "/description"},
++		"invalid contact email": {func(i *SubmissionInput) { i.ContactEmail = "help.example.org" }, "/contactEmail"},
++		"named contact email":   {func(i *SubmissionInput) { i.ContactEmail = "Help <help@example.org>" }, "/contactEmail"},
++		"long contact email":    {func(i *SubmissionInput) { i.ContactEmail = "a" + longestContactEmail() }, "/contactEmail"},
+ 	}
+ 	for name, tc := range cases {
+ 		t.Run(name, func(t *testing.T) {
+@@ -138,6 +143,11 @@ func TestRestoreRejectsCorruptSnapshots(t *testing.T) {
+ 	badTitle.Title = ""
+ 	_, err = Restore(badTitle)
+ 	assert.ErrorIs(t, err, ErrInvalid)
++
++	badContactEmail := snapshot
++	badContactEmail.ContactEmail = "not an address"
++	_, err = Restore(badContactEmail)
++	assert.ErrorIs(t, err, ErrInvalid)
+ }
+ 
+ func TestParseKindAndStatus(t *testing.T) {
+diff --git a/apps/queerglobal/internal/resource/submission.go b/apps/queerglobal/internal/resource/submission.go
+index c5e3e7a..e9b4a86 100644
+--- a/apps/queerglobal/internal/resource/submission.go
++++ b/apps/queerglobal/internal/resource/submission.go
+@@ -9,30 +9,33 @@ import (
+ 
+ // Field limits, matching resource.schema.json (lengths count characters).
+ const (
+-	TitleMinLength       = 3
+-	TitleMaxLength       = 200
+-	LocationMaxLength    = 200
+-	LinkMaxLength        = 2048
+-	DescriptionMaxLength = 5000
++	TitleMinLength        = 3
++	TitleMaxLength        = 200
++	LocationMaxLength     = 200
++	LinkMaxLength         = 2048
++	DescriptionMaxLength  = 5000
++	ContactEmailMaxLength = 254
+ )
+ 
+ // SubmissionInput is untrusted member input, before validation.
+ type SubmissionInput struct {
+-	Title       string
+-	Kind        string
+-	Location    string
+-	Link        string
+-	Description string
++	Title        string
++	Kind         string
++	Location     string
++	Link         string
++	Description  string
++	ContactEmail string
+ }
+ 
+-// Submission is what a member submitted, validated. Optional fields are empty
+-// strings when absent.
++// Submission is what a member submitted, validated. Optional fields are zero
++// values when absent.
+ type Submission struct {
+-	title       string
+-	kind        Kind
+-	location    string
+-	link        string
+-	description string
++	title        string
++	kind         Kind
++	location     string
++	link         string
++	description  string
++	contactEmail ContactEmail
+ }
+ 
+ // NewSubmission validates input and returns a Submission, or a
+@@ -63,15 +66,20 @@ func NewSubmission(input SubmissionInput) (Submission, error) {
+ 	if utf8.RuneCountInString(input.Description) > DescriptionMaxLength {
+ 		problems.add("/description", fmt.Sprintf("description must be at most %d characters", DescriptionMaxLength))
+ 	}
++	contactEmail, err := ParseContactEmail(input.ContactEmail)
++	if err != nil {
++		problems.add("/contactEmail", err.Error())
++	}
+ 	if err := problems.err(); err != nil {
+ 		return Submission{}, err
+ 	}
+ 	return Submission{
+-		title:       input.Title,
+-		kind:        kind,
+-		location:    input.Location,
+-		link:        input.Link,
+-		description: input.Description,
++		title:        input.Title,
++		kind:         kind,
++		location:     input.Location,
++		link:         input.Link,
++		description:  input.Description,
++		contactEmail: contactEmail,
+ 	}, nil
+ }
+ 
+@@ -112,3 +120,6 @@ func (s Submission) Link() string { return s.link }
+ 
+ // Description returns the optional description.
+ func (s Submission) Description() string { return s.description }
++
++// ContactEmail returns the optional contact email address.
++func (s Submission) ContactEmail() ContactEmail { return s.contactEmail }
+diff --git a/apps/queerglobal/internal/store/repository.go b/apps/queerglobal/internal/store/repository.go
+index c086c96..c7b4381 100644
+--- a/apps/queerglobal/internal/store/repository.go
++++ b/apps/queerglobal/internal/store/repository.go
+@@ -25,15 +25,16 @@ const timeLayout = "2006-01-02T15:04:05.000Z07:00"
+ 
+ // record is the stored JSON form of a resource.
+ type record struct {
+-	ID          string `json:"id"`
+-	Title       string `json:"title"`
+-	Kind        string `json:"kind"`
+-	Location    string `json:"location,omitempty"`
+-	Link        string `json:"link,omitempty"`
+-	Description string `json:"description,omitempty"`
+-	Status      string `json:"status"`
+-	CreatedAt   string `json:"createdAt"`
+-	UpdatedAt   string `json:"updatedAt"`
++	ID           string `json:"id"`
++	Title        string `json:"title"`
++	Kind         string `json:"kind"`
++	Location     string `json:"location,omitempty"`
++	Link         string `json:"link,omitempty"`
++	Description  string `json:"description,omitempty"`
++	ContactEmail string `json:"contactEmail,omitempty"`
++	Status       string `json:"status"`
++	CreatedAt    string `json:"createdAt"`
++	UpdatedAt    string `json:"updatedAt"`
+ }
+ 
+ // Repository implements resource.Repository on a document.Collection.
+@@ -119,15 +120,16 @@ func (r *Repository) Search(ctx context.Context, criteria resource.Criteria) (re
+ func toDocument(item *resource.Resource) (document.Document, error) {
+ 	snapshot := item.Snapshot()
+ 	data, err := json.Marshal(record{
+-		ID:          snapshot.ID.String(),
+-		Title:       snapshot.Title,
+-		Kind:        snapshot.Kind.String(),
+-		Location:    snapshot.Location,
+-		Link:        snapshot.Link,
+-		Description: snapshot.Description,
+-		Status:      snapshot.Status.String(),
+-		CreatedAt:   snapshot.CreatedAt.UTC().Format(timeLayout),
+-		UpdatedAt:   snapshot.UpdatedAt.UTC().Format(timeLayout),
++		ID:           snapshot.ID.String(),
++		Title:        snapshot.Title,
++		Kind:         snapshot.Kind.String(),
++		Location:     snapshot.Location,
++		Link:         snapshot.Link,
++		Description:  snapshot.Description,
++		ContactEmail: snapshot.ContactEmail.String(),
++		Status:       snapshot.Status.String(),
++		CreatedAt:    snapshot.CreatedAt.UTC().Format(timeLayout),
++		UpdatedAt:    snapshot.UpdatedAt.UTC().Format(timeLayout),
+ 	})
+ 	if err != nil {
+ 		return document.Document{}, fmt.Errorf("encode resource %s: %w", snapshot.ID, err)
+@@ -156,16 +158,17 @@ func fromDocument(doc document.Document) (*resource.Resource, error) {
+ 		return nil, fmt.Errorf("decode resource %s updatedAt: %w", doc.ID, err)
+ 	}
+ 	item, err := resource.Restore(resource.Snapshot{
+-		ID:          resource.ID(stored.ID),
+-		Title:       stored.Title,
+-		Kind:        resource.Kind(stored.Kind),
+-		Location:    stored.Location,
+-		Link:        stored.Link,
+-		Description: stored.Description,
+-		Status:      resource.Status(stored.Status),
+-		CreatedAt:   createdAt,
+-		UpdatedAt:   updatedAt,
+-		Version:     doc.Version,
++		ID:           resource.ID(stored.ID),
++		Title:        stored.Title,
++		Kind:         resource.Kind(stored.Kind),
++		Location:     stored.Location,
++		Link:         stored.Link,
++		Description:  stored.Description,
++		ContactEmail: resource.ContactEmail(stored.ContactEmail),
++		Status:       resource.Status(stored.Status),
++		CreatedAt:    createdAt,
++		UpdatedAt:    updatedAt,
++		Version:      doc.Version,
+ 	})
+ 	if err != nil {
+ 		return nil, fmt.Errorf("decode resource %s: %w", doc.ID, err)
+diff --git a/apps/queerglobal/internal/store/repository_test.go b/apps/queerglobal/internal/store/repository_test.go
+index ea53422..65c85b0 100644
+--- a/apps/queerglobal/internal/store/repository_test.go
++++ b/apps/queerglobal/internal/store/repository_test.go
+@@ -29,7 +29,7 @@ func newRepository(t *testing.T) (*Repository, *sqlitestore.Collection) {
+ 
+ func newResource(t *testing.T, id, title string, kind resource.Kind, description string) *resource.Resource {
+ 	t.Helper()
+-	submission, err := resource.NewSubmission(resource.SubmissionInput{Title: title, Kind: string(kind), Description: description, Link: "https://example.org", Location: "Albany"})
++	submission, err := resource.NewSubmission(resource.SubmissionInput{Title: title, Kind: string(kind), Description: description, Link: "https://example.org", Location: "Albany", ContactEmail: "help@example.org"})
+ 	require.NoError(t, err)
+ 	return resource.New(resource.ID(id), submission, t0)
+ }
+@@ -57,6 +57,32 @@ func TestAddGetRoundTrip(t *testing.T) {
+ 	assert.Equal(t, want, loaded.Snapshot())
+ }
+ 
++func TestStoredRecordCarriesContactEmailOnlyWhenGiven(t *testing.T) {
++	repo, collection := newRepository(t)
++	ctx := context.Background()
++	require.NoError(t, repo.Add(ctx, newResource(t, "with", "Clinic", resource.KindMedical, "")))
++	bare, err := resource.NewSubmission(resource.SubmissionInput{Title: "Picnic", Kind: "event"})
++	require.NoError(t, err)
++	require.NoError(t, repo.Add(ctx, resource.New("without", bare, t0)))
++
++	storedFields := func(id string) map[string]any {
++		doc, err := collection.Get(ctx, id)
++		require.NoError(t, err)
++		fields := map[string]any{}
++		require.NoError(t, json.Unmarshal(doc.Data, &fields))
++		return fields
++	}
++	assert.Equal(t, "help@example.org", storedFields("with")["contactEmail"])
++	assert.NotContains(t, storedFields("without"), "contactEmail")
++
++	loaded, err := repo.Get(ctx, "with")
++	require.NoError(t, err)
++	assert.Equal(t, resource.ContactEmail("help@example.org"), loaded.Submission().ContactEmail())
++	loaded, err = repo.Get(ctx, "without")
++	require.NoError(t, err)
++	assert.True(t, loaded.Submission().ContactEmail().IsZero())
++}
++
+ func TestGetUnknownIsNotFound(t *testing.T) {
+ 	repo, _ := newRepository(t)
+ 	_, err := repo.Get(context.Background(), "missing")
+@@ -149,10 +175,11 @@ func TestCorruptStoredDataIsReported(t *testing.T) {
+ 	write("bad-time", map[string]string{"id": "bad-time", "title": "Valid", "kind": "event", "status": "approved", "createdAt": "yesterday", "updatedAt": "2026-01-01T00:00:00Z"})
+ 	write("bad-updated", map[string]string{"id": "bad-updated", "title": "Valid", "kind": "event", "status": "approved", "createdAt": "2026-01-01T00:00:00Z", "updatedAt": "never"})
+ 	write("bad-kind", map[string]string{"id": "bad-kind", "title": "Valid", "kind": "spaceship", "status": "approved", "createdAt": "2026-01-01T00:00:00Z", "updatedAt": "2026-01-01T00:00:00Z"})
++	write("bad-contact-email", map[string]string{"id": "bad-contact-email", "title": "Valid", "kind": "event", "contactEmail": "nobody", "status": "approved", "createdAt": "2026-01-01T00:00:00Z", "updatedAt": "2026-01-01T00:00:00Z"})
+ 	_, err := collection.Insert(ctx, document.Document{ID: "not-object", Data: json.RawMessage(`[1]`)})
+ 	require.NoError(t, err)
+ 
+-	for _, id := range []resource.ID{"bad-time", "bad-updated", "bad-kind", "not-object"} {
++	for _, id := range []resource.ID{"bad-time", "bad-updated", "bad-kind", "bad-contact-email", "not-object"} {
+ 		_, err := repo.Get(ctx, id)
+ 		assert.Error(t, err, id)
+ 	}
+diff --git a/conformance/runner/test/support/reference-server.ts b/conformance/runner/test/support/reference-server.ts
+index f32db51..8cb38c0 100644
+--- a/conformance/runner/test/support/reference-server.ts
++++ b/conformance/runner/test/support/reference-server.ts
+@@ -12,7 +12,7 @@ import addFormatsModule from 'ajv-formats';
+  */
+ 
+ type Status = 'pending' | 'approved' | 'rejected';
+-interface ResourceRecord { id: string; title: string; kind: string; location?: string; link?: string; description?: string; status: Status; createdAt: string; updatedAt: string; seq: number }
++interface ResourceRecord { id: string; title: string; kind: string; location?: string; link?: string; description?: string; contactEmail?: string; status: Status; createdAt: string; updatedAt: string; seq: number }
+ 
+ /** Switches that break one rule each, used to check the suite catches the bug. */
+ export interface Faults { readonly publicCanReadPending?: boolean; readonly allowWrongToken?: boolean; readonly oldestFirst?: boolean }
+diff --git a/docs/manual-test-steps.md b/docs/manual-test-steps.md
+index fc4b35a..347878f 100644
+--- a/docs/manual-test-steps.md
++++ b/docs/manual-test-steps.md
+@@ -89,14 +89,22 @@ Checks every screen and the admin flow by hand. Automated layers (unit, integrat
+     Expected: `400` with `"error":"validation"` and a details entry about `status`.
+ 30. `curl -i 'http://localhost:8080/api/resource?status=pending'`
+     Expected: `401` with `{"error":"unauthorized"}`.
++31. `curl -i -X POST http://localhost:8080/api/resource -H 'Content-Type: application/json' -d '{"title":"Trans Legal Aid","kind":"legal","contactEmail":"help@example.org"}'`
++    Expected: `201` with `"contactEmail":"help@example.org"` and `"status":"pending"`. Note the `id`.
++32. `curl -i -X POST http://localhost:8080/api/resource/<id from step 31>/approve -H 'Authorization: Bearer manual-test-token'`
++    Expected: `200` with `"status":"approved"` and the same `contactEmail`.
++33. `curl -s http://localhost:8080/api/resource/<id from step 31>` and `curl -s 'http://localhost:8080/api/resource?q=legal'`
++    Expected: the record, and the listing item for Trans Legal Aid, both carry `"contactEmail":"help@example.org"`. Records submitted without one (Trans Health Clinic) have no `contactEmail` key.
++34. `curl -i -X POST http://localhost:8080/api/resource -H 'Content-Type: application/json' -d '{"title":"Bad email","kind":"legal","contactEmail":"help.example.org"}'`
++    Expected: `400` with `"error":"validation"` and a details entry whose `path` is `/contactEmail`. The same happens with `"contactEmail":42` and with an address longer than 254 characters.
+ 
+ ## Accessibility spot checks
+ 
+-31. On `/resources/new`, use only the keyboard: Tab through every field and submit.
++35. On `/resources/new`, use only the keyboard: Tab through every field and submit.
+     Expected: each field has a visible focus outline and a spoken label (check with VoiceOver or NVDA); errors are announced.
+-32. In the admin queue with a screen reader, move to an Approve button.
++36. In the admin queue with a screen reader, move to an Approve button.
+     Expected: it is announced as "Approve <title>".
+ 
+ ## Cleanup
+ 
+-33. Stop both servers (Ctrl+C) and delete `/tmp/qg-manual.db*`.
++37. Stop both servers (Ctrl+C) and delete `/tmp/qg-manual.db*`.

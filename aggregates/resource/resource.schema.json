@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/gk-queer-global/hub-framework/aggregates/resource/resource.schema.json",
+  "title": "Resource",
+  "description": "A community resource listed in the QueerGlobal directory. This schema covers what a member may submit; the server adds id, status, createdAt and updatedAt.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["title", "kind"],
+  "properties": {
+    "title": { "type": "string", "minLength": 3, "maxLength": 200 },
+    "kind": {
+      "type": "string",
+      "enum": ["medical", "financial", "business", "event", "legal", "housing", "community"]
+    },
+    "location": { "type": "string", "maxLength": 200 },
+    "link": { "type": "string", "format": "uri", "pattern": "^https://", "maxLength": 2048 },
+    "description": { "type": "string", "maxLength": 5000 }
+  }
+}

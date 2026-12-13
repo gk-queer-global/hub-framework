@@ -1,0 +1,41 @@
+id: add-endpoint
+title: Add a resource statistics endpoint
+prompt: |
+  The home page wants to show how many resources the directory lists, and moderators want to see
+  how many submissions wait for review. Add a statistics endpoint.
+
+  Behaviour of the HTTP API:
+
+  - `GET /api/resource/stats` answers `200` with JSON:
+    ```json
+    {"approved": 12, "pending": 3, "byKind": {"medical": 4, "financial": 0, "business": 1, "event": 2, "legal": 0, "housing": 5, "community": 0}}
+    ```
+  - `approved` counts approved resources. `byKind` counts approved resources per kind and lists
+    every kind (all seven kinds of the schema), with `0` for kinds that have none.
+  - `pending` counts resources waiting for review and is only for admins: it is present when the
+    request carries a valid admin token, and the key is left out entirely otherwise. A missing or
+    wrong token is not an error here: the answer is still `200`, just without `pending`.
+  - Rejected resources are not counted anywhere.
+  - Every existing route keeps working (`GET /api/resource/{id}` included).
+
+  Done when the endpoint returns the right counts for anonymous and admin callers, and every
+  existing test still passes.
+hints:
+  a: |
+    - Routes: `apps/queerglobal/internal/httpapi/target.go` (the `ResourceDirectory` target, a
+      `route.Router` from `service/target/route`, dispatching by method and path template).
+    - Use cases and access policy: `apps/queerglobal/internal/directory`. Repository port:
+      `apps/queerglobal/internal/resource/repository.go`; adapter `apps/queerglobal/internal/store` on the
+      hub's document store (`adapter/repository/document`).
+  b: |
+    - The API is served by the hub library in `vendor/hub-framework/edge/src`: routing in `http/` (`hub.ts`,
+      `path-router.ts`, `operations.ts`, `aggregate-endpoint.ts`), the aggregate service and access policy in
+      `service/`, repositories in `persistence/`.
+    - The Worker entry point is `workers/app.ts`; the composition root is `app/server/application.server.ts`.
+hiddenCases: cases
+notes: |
+  The hidden case asserts exact counts, so the grader runs hidden cases first against a server with
+  an empty database (both stacks start one per grading run). Both stacks route `/api/resource/{id}`,
+  so both must make sure `stats` is not taken for an id. Wrong-token behaviour is specified (200
+  without pending) because the existing list answers 401 to a wrong token, and the task must not
+  leave that choice to the solver.

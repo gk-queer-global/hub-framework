@@ -19,6 +19,9 @@ func GetLogger() *zerolog.Logger {
 	return &instance
 }
 
+// SetLogLevel sets the shared logger's level. It initialises the logger
+// first, so a level set before the first GetLogger call is not lost.
 func SetLogLevel(level zerolog.Level) {
+	GetLogger()
 	instance = instance.Level(level)
 }

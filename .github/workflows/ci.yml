@@ -11,6 +11,32 @@ permissions:
 
 jobs:
   go:
+    name: go (${{ matrix.go }})
+    runs-on: ubuntu-latest
+    env:
+      # Use exactly the matrix release; don't let go.mod's toolchain line swap it.
+      GOTOOLCHAIN: local
+    strategy:
+      fail-fast: false
+      matrix:
+        # Both currently supported Go releases. 1.26 is the go line in go.mod
+        # (minimum); 1.27 is the toolchain line. Bump both when 1.28 ships.
+        go: ["1.26.x", "1.27.x"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ matrix.go }}
+          cache: true
+      - name: go toolchain in use
+        run: go version
+      - run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
+      - run: go build ./...
+      - run: go vet ./...
+      - run: go test -race ./... -count=1
+
+  govulncheck:
+    name: govulncheck (reachable Go vulnerabilities)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -18,12 +44,16 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
-      - run: go build ./...
-      - run: go vet ./...
-      - run: go test ./... -count=1
+      - run: go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+      - run: govulncheck -show verbose ./...
 
   python:
+    name: python (${{ matrix.python }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.12", "3.13", "3.14"]
     defaults:
       run:
         working-directory: integrations/python
@@ -31,11 +61,22 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: ${{ matrix.python }}
           cache: pip
           cache-dependency-path: integrations/python/requirements.txt
       - run: pip install -r requirements.txt
-      - run: python -m unittest discover -s tests -v
+      - run: python -W error::DeprecationWarning -m unittest discover -s tests -v
+
+  pip-audit:
+    name: pip-audit (Python handler dependencies)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install pip-audit==2.10.1
+      - run: pip-audit --strict -r integrations/python/requirements.txt
 
   deploy-workflow-guards:
     name: deploy workflow fork/push guards
@@ -55,7 +96,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: "3.13"
       - run: pip install shellcheck-py==0.11.0.1
       - run: shellcheck scripts/*.sh
       - run: python -m unittest discover -s scripts/tests -v

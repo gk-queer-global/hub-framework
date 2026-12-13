@@ -3,6 +3,7 @@ package api
 import (
 	"fmt"
 	"log"
+	"net/http"
 	"sync"
 	"time"
 
@@ -30,16 +31,57 @@ type Application struct {
 	PrivateHandler  *requesthandler.RequestHandler
 	Logger          *zerolog.Logger
 	listenHTTP      bool
+	targetTypes     []namedTarget
+	taskTypes       []namedTask
+}
+
+// namedTarget and namedTask are registrations requested through
+// WithTargetType and WithTaskType; Start applies them after the built-ins.
+type namedTarget struct {
+	name        string
+	constructor entity.TargetConstructor
+}
+
+type namedTask struct {
+	name        string
+	constructor entity.TaskConstructor
+}
+
+// WithTargetType registers a target type under name when the application
+// starts, so aggregate YAML can refer to it as `target: {type: <name>}`. Use
+// it to inject application dependencies (a repository, a clock) through the
+// constructor's closure. A later registration of the same name wins, so an
+// application can replace a built-in.
+func WithTargetType(name string, constructor entity.TargetConstructor) Option {
+	return func(a *Application) {
+		a.targetTypes = append(a.targetTypes, namedTarget{name: name, constructor: constructor})
+	}
+}
+
+// WithTaskType registers a workflow task type under name when the
+// application starts.
+func WithTaskType(name string, constructor entity.TaskConstructor) Option {
+	return func(a *Application) {
+		a.taskTypes = append(a.taskTypes, namedTask{name: name, constructor: constructor})
+	}
 }
 
 type Option func(*Application)
 
+// WithCustomTargets stores target constructors on the application.
+//
+// Deprecated: the constructors carry no name, so they are never registered.
+// Use WithTargetType.
 func WithCustomTargets(targets ...entity.TargetConstructor) Option {
 	return func(a *Application) {
 		a.CustomTargets = targets
 	}
 }
 
+// WithCustomTasks stores task constructors on the application.
+//
+// Deprecated: the constructors carry no name, so they are never registered.
+// Use WithTaskType.
 func WithCustomTasks(targets ...entity.TaskConstructor) Option {
 	return func(a *Application) {
 		a.CustomTaskTypes = targets
@@ -123,9 +165,34 @@ func (a *Application) registerBuiltinTaskTypes() error {
 	remoteTaskConstructor := entity.TaskConstructorFromFunction(remote.NewForwardingService)
 	entity.RegisterTaskType("HttpService", remoteTaskConstructor)
 
+	// Authenticate a shared bearer secret and record the principal.
+	entity.RegisterTaskType("BearerTokenAuth", entity.TaskConstructorFromFunction(builtin.NewBearerTokenAuthTask))
+
+	// Validate request bodies against a registered JSON Schema.
+	entity.RegisterTaskType("JSONSchemaValidator", entity.TaskConstructorFromFunction(builtin.NewJSONSchemaValidatorTask))
+
 	// Register other built-in tasks here if needed
 
 	return nil
+}
+
+// registerApplicationTypes applies WithTargetType and WithTaskType
+// registrations, after the built-ins so an application may replace one.
+func (a *Application) registerApplicationTypes() {
+	for _, task := range a.taskTypes {
+		entity.RegisterTaskType(task.name, task.constructor)
+	}
+	for _, target := range a.targetTypes {
+		entity.RegisterTargetType(target.name, target.constructor)
+	}
+}
+
+// Handler returns the hub's public HTTP handler once Start has run, or nil.
+func (a *Application) Handler() http.Handler {
+	if a.PublicHandler == nil {
+		return nil
+	}
+	return a.PublicHandler
 }
 
 func (a *Application) createHub(applicationName string) (Hub, error) {
@@ -198,6 +265,8 @@ func (a *Application) Start() error {
 		log.Println(err)
 		return err
 	}
+
+	a.registerApplicationTypes()
 
 	configurer := yaml.NewConfigurer(a.ApplicationHome)
 

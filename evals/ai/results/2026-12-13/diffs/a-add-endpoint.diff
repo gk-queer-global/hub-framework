@@ -1,0 +1,690 @@
+diff --git a/adapter/repository/document/document.go b/adapter/repository/document/document.go
+index 419afd9..c6886ef 100644
+--- a/adapter/repository/document/document.go
++++ b/adapter/repository/document/document.go
+@@ -66,6 +66,9 @@ type Collection interface {
+ 	Replace(ctx context.Context, doc Document) (Document, error)
+ 	// Find returns the documents matching query, newest first.
+ 	Find(ctx context.Context, query Query) (Page, error)
++	// Count returns how many documents match query's filters and words.
++	// Limit and Offset are ignored.
++	Count(ctx context.Context, query Query) (int, error)
+ }
+ 
+ var identifier = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,62}$`)
+diff --git a/adapter/repository/document/sqlitestore/collection.go b/adapter/repository/document/sqlitestore/collection.go
+index c2ee4ee..9a54a2b 100644
+--- a/adapter/repository/document/sqlitestore/collection.go
++++ b/adapter/repository/document/sqlitestore/collection.go
+@@ -79,12 +79,11 @@ func (c *Collection) Find(ctx context.Context, query document.Query) (document.P
+ 	if err := query.Validate(); err != nil {
+ 		return document.Page{}, fmt.Errorf("sqlitestore: find in %s: %w", c.name, err)
+ 	}
+-	where, args := whereClause(query)
+-
+-	var total int
+-	if err := c.db.QueryRowContext(ctx, fmt.Sprintf(`SELECT COUNT(*) FROM %q%s`, c.table, where), args...).Scan(&total); err != nil {
+-		return document.Page{}, fmt.Errorf("sqlitestore: count %s: %w", c.name, err)
++	total, err := c.count(ctx, query)
++	if err != nil {
++		return document.Page{}, err
+ 	}
++	where, args := whereClause(query)
+ 
+ 	limit := query.Limit
+ 	if limit == 0 {
+@@ -112,6 +111,24 @@ func (c *Collection) Find(ctx context.Context, query document.Query) (document.P
+ 	return page, nil
+ }
+ 
++// Count implements document.Collection.
++func (c *Collection) Count(ctx context.Context, query document.Query) (int, error) {
++	if err := query.Validate(); err != nil {
++		return 0, fmt.Errorf("sqlitestore: count in %s: %w", c.name, err)
++	}
++	return c.count(ctx, query)
++}
++
++// count runs COUNT(*) for a validated query.
++func (c *Collection) count(ctx context.Context, query document.Query) (int, error) {
++	where, args := whereClause(query)
++	var total int
++	if err := c.db.QueryRowContext(ctx, fmt.Sprintf(`SELECT COUNT(*) FROM %q%s`, c.table, where), args...).Scan(&total); err != nil {
++		return 0, fmt.Errorf("sqlitestore: count %s: %w", c.name, err)
++	}
++	return total, nil
++}
++
+ // whereClause builds the WHERE clause; field names were validated, values
+ // are bound as parameters.
+ func whereClause(query document.Query) (string, []any) {
+diff --git a/adapter/repository/document/sqlitestore/store_test.go b/adapter/repository/document/sqlitestore/store_test.go
+index 01a9568..dccb999 100644
+--- a/adapter/repository/document/sqlitestore/store_test.go
++++ b/adapter/repository/document/sqlitestore/store_test.go
+@@ -193,6 +193,41 @@ func TestFindPaging(t *testing.T) {
+ 	assert.Equal(t, 5, page.Total)
+ }
+ 
++func TestCountMatchesFiltersAndWordsIgnoringPaging(t *testing.T) {
++	ctx := context.Background()
++	collection := newCollection(t)
++	for _, d := range []document.Document{
++		doc("1", "approved", "housing", "Shelter beds"),
++		doc("2", "approved", "financial", "Name change fund"),
++		doc("3", "pending", "housing", "Youth shelter"),
++	} {
++		_, err := collection.Insert(ctx, d)
++		require.NoError(t, err)
++	}
++
++	cases := []struct {
++		query document.Query
++		want  int
++	}{
++		{document.Query{}, 3},
++		{document.Query{Filters: []document.Filter{{Field: "status", Value: "approved"}}}, 2},
++		{document.Query{Filters: []document.Filter{{Field: "status", Value: "approved"}, {Field: "kind", Value: "housing"}}}, 1},
++		{document.Query{Filters: []document.Filter{{Field: "status", Value: "rejected"}}}, 0},
++		{document.Query{Words: []string{"SHELTER"}}, 2},
++		{document.Query{Limit: 1, Offset: 2}, 3},
++	}
++	for _, tc := range cases {
++		got, err := collection.Count(ctx, tc.query)
++		require.NoError(t, err)
++		assert.Equal(t, tc.want, got, "%+v", tc.query)
++	}
++}
++
++func TestCountRejectsInvalidQueries(t *testing.T) {
++	_, err := newCollection(t).Count(context.Background(), document.Query{Filters: []document.Filter{{Field: "kind = kind --", Value: "x"}}})
++	assert.ErrorIs(t, err, document.ErrInvalidQuery)
++}
++
+ func TestFindRejectsInvalidQueries(t *testing.T) {
+ 	collection := newCollection(t)
+ 	for _, query := range []document.Query{
+diff --git a/apps/queerglobal/README.md b/apps/queerglobal/README.md
+index 80994f2..f4229e7 100644
+--- a/apps/queerglobal/README.md
++++ b/apps/queerglobal/README.md
+@@ -30,9 +30,11 @@ docker run -p 8080:8080 -e ADMIN_TOKEN=change-me -v qg-data:/data queerglobal-hu
+ 1. `middleware.CORS` and `middleware.BodyLimit` (64 KiB) wrap everything; `/health` pings the database.
+ 2. The hub routes `/api/resource[/...]` to the `resource` aggregate ([`hubconfig/aggregates/resource.yaml`](hubconfig/aggregates/resource.yaml)).
+ 3. Inbound steps: `BearerTokenAuth` records an `admin` principal when the token matches (anonymous otherwise); `JSONSchemaValidator` checks `POST /api/resource` bodies against `resource.schema.json` (`when:` limits it to that path) and answers `400 {"error":"validation","details":[...]}`.
+-4. Target `ResourceDirectory` (registered by name through `api.WithTargetType`) is a `route.Router` that dispatches by method and path template to the `directory` use cases. Methods without a handler get `405` with `Allow`.
++4. Target `ResourceDirectory` (registered by name through `api.WithTargetType`) is a `route.Router` that dispatches by method and path template to the `directory` use cases. Methods without a handler get `405` with `Allow`. Routes are tried in order, so literal paths such as `/api/resource/stats` are registered before `/api/resource/{id}`.
+ 5. `directory` applies the access policy and the `Resource` domain transitions (`Approve`, `Reject` return `ErrNotPending` unless pending) and persists through the `resource.Repository` port, implemented by `store` on the hub's `document.Collection` port (SQLite adapter `sqlitestore`).
+ 
++Beyond the shared [contract](../../conformance/README.md#the-contract), this app serves `GET /api/resource/stats`: `200` with `{"approved": n, "byKind": {<every kind>: n}}` counting approved resources, plus `"pending": n` only when the request carries a valid admin token (a missing or wrong token is not an error). Rejected resources are never counted. It reads `resource.Repository.Count`, which `store` maps to `document.Collection.Count`.
++
+ Packages under `internal/`: `resource` (domain: entity, value objects, errors, repository port), `directory` (use cases, access policy), `store` (repository adapter), `httpapi` (hub target, query parsing, views), `config`, `app` (composition root).
+ 
+ ## Tests
+diff --git a/apps/queerglobal/internal/app/app_test.go b/apps/queerglobal/internal/app/app_test.go
+index 5ce1b20..450d7ff 100644
+--- a/apps/queerglobal/internal/app/app_test.go
++++ b/apps/queerglobal/internal/app/app_test.go
+@@ -205,6 +205,49 @@ func TestAdminActionsNeedTheToken(t *testing.T) {
+ 	assert.Equal(t, http.StatusOK, c.do(http.MethodGet, "/api/resource?status=approved", "", nil).status, "approved is public")
+ }
+ 
++func TestStatistics(t *testing.T) {
++	_, c := startApp(t, filepath.Join(t.TempDir(), "qg.db"))
++	everyKindZero := map[string]any{}
++	for _, kind := range resource.Kinds() {
++		everyKindZero[kind.String()] = float64(0)
++	}
++
++	empty := c.do(http.MethodGet, "/api/resource/stats", "", nil)
++	require.Equal(t, http.StatusOK, empty.status, empty.raw)
++	assert.Equal(t, map[string]any{"approved": float64(0), "byKind": everyKindZero}, empty.body)
++
++	approve := func(title, kind string) {
++		r := c.do(http.MethodPost, "/api/resource/"+c.submit(title, kind, "")+"/approve", adminToken, nil)
++		require.Equal(t, http.StatusOK, r.status, r.raw)
++	}
++	approve("Trans health clinic", "medical")
++	approve("Hormone pharmacy", "medical")
++	approve("Queer housing co-op", "housing")
++	c.submit("Legal aid desk", "legal", "")
++	rejected := c.do(http.MethodPost, "/api/resource/"+c.submit("Spam listing", "community", "")+"/reject", adminToken, nil)
++	require.Equal(t, http.StatusOK, rejected.status)
++
++	wantByKind := map[string]any{}
++	for kind, count := range everyKindZero {
++		wantByKind[kind] = count
++	}
++	wantByKind["medical"] = float64(2)
++	wantByKind["housing"] = float64(1)
++
++	for _, token := range []string{"", "wrong"} {
++		r := c.do(http.MethodGet, "/api/resource/stats", token, nil)
++		require.Equal(t, http.StatusOK, r.status, "token %q: %s", token, r.raw)
++		assert.Equal(t, map[string]any{"approved": float64(3), "byKind": wantByKind}, r.body, "token %q", token)
++	}
++
++	moderator := c.do(http.MethodGet, "/api/resource/stats", adminToken, nil)
++	require.Equal(t, http.StatusOK, moderator.status, moderator.raw)
++	assert.Equal(t, map[string]any{"approved": float64(3), "pending": float64(1), "byKind": wantByKind}, moderator.body)
++
++	assert.Equal(t, http.StatusOK, c.do(http.MethodGet, "/api/resource", "", nil).status, "the collection route still answers")
++	assert.Equal(t, http.StatusMethodNotAllowed, c.do(http.MethodPost, "/api/resource/stats", "", nil).status)
++}
++
+ func TestValidationErrors(t *testing.T) {
+ 	_, c := startApp(t, filepath.Join(t.TempDir(), "qg.db"))
+ 	for _, body := range []any{
+diff --git a/apps/queerglobal/internal/directory/directory.go b/apps/queerglobal/internal/directory/directory.go
+index fa290c3..e724722 100644
+--- a/apps/queerglobal/internal/directory/directory.go
++++ b/apps/queerglobal/internal/directory/directory.go
+@@ -1,5 +1,5 @@
+ // Package directory holds the resource directory's use cases: submit, read,
+-// list, approve and reject. It applies the access policy and drives the
++// list, statistics, approve and reject. It applies the access policy and drives the
+ // resource aggregate through the repository port.
+ package directory
+ 
+@@ -101,6 +101,41 @@ func (d *Directory) List(ctx context.Context, actor security.Principal, criteria
+ 	return listing, nil
+ }
+ 
++// Statistics counts approved resources per kind. Moderators also get the
++// number of submissions waiting for review; for anyone else it is left out
++// rather than refused, so the same call serves public and moderator pages.
++func (d *Directory) Statistics(ctx context.Context, actor security.Principal) (resource.Statistics, error) {
++	approvedByKind := make(map[resource.Kind]int)
++	for _, kind := range resource.Kinds() {
++		count, err := d.count(ctx, resource.NewCriteria(resource.StatusApproved, kind, ""))
++		if err != nil {
++			return resource.Statistics{}, err
++		}
++		approvedByKind[kind] = count
++	}
++	statistics := resource.NewStatistics(approvedByKind)
++	if !d.policy.CanModerate(actor) {
++		return statistics, nil
++	}
++	pending, err := d.count(ctx, resource.NewCriteria(resource.StatusPending, "", ""))
++	if err != nil {
++		return resource.Statistics{}, err
++	}
++	return statistics.WithPending(pending), nil
++}
++
++func (d *Directory) count(ctx context.Context, criteria resource.Criteria) (int, error) {
++	count, err := d.repository.Count(ctx, criteria)
++	if err != nil {
++		kind := criteria.Kind().String()
++		if kind == "" {
++			kind = "any"
++		}
++		return 0, fmt.Errorf("count %s resources of kind %s: %w", criteria.Status(), kind, err)
++	}
++	return count, nil
++}
++
+ // Approve makes a pending resource public. Moderators only.
+ func (d *Directory) Approve(ctx context.Context, actor security.Principal, id resource.ID) (*resource.Resource, error) {
+ 	return d.decide(ctx, actor, id, "approve", (*resource.Resource).Approve)
+diff --git a/apps/queerglobal/internal/directory/directory_test.go b/apps/queerglobal/internal/directory/directory_test.go
+index 0ffc5a4..90c389f 100644
+--- a/apps/queerglobal/internal/directory/directory_test.go
++++ b/apps/queerglobal/internal/directory/directory_test.go
+@@ -79,6 +79,11 @@ func (m *memoryRepository) Search(_ context.Context, c resource.Criteria) (resou
+ 	return listing, nil
+ }
+ 
++func (m *memoryRepository) Count(ctx context.Context, c resource.Criteria) (int, error) {
++	listing, err := m.Search(ctx, c)
++	return listing.Total, err
++}
++
+ type fixedClock struct{ now time.Time }
+ 
+ func (c *fixedClock) Now() time.Time { return c.now }
+@@ -183,6 +188,61 @@ func TestListWrapsStorageErrors(t *testing.T) {
+ 	assert.ErrorContains(t, err, "disk gone")
+ }
+ 
++func TestStatisticsCountApprovedByKindAndHidePendingFromNonModerators(t *testing.T) {
++	ctx := context.Background()
++	directory, _, _ := newDirectory(t)
++	submit := func(title string, kind resource.Kind) resource.ID {
++		created, err := directory.Submit(ctx, submission(t, title, kind))
++		require.NoError(t, err)
++		return created.ID()
++	}
++	for _, title := range []string{"Clinic", "Pharmacy"} {
++		_, err := directory.Approve(ctx, admin, submit(title, resource.KindMedical))
++		require.NoError(t, err)
++	}
++	_, err := directory.Approve(ctx, admin, submit("Co-op", resource.KindHousing))
++	require.NoError(t, err)
++	_, err = directory.Reject(ctx, admin, submit("Spam", resource.KindHousing))
++	require.NoError(t, err)
++	submit("Waiting", resource.KindLegal)
++	submit("Also waiting", resource.KindMedical)
++
++	public, err := directory.Statistics(ctx, anonymous)
++	require.NoError(t, err)
++	assert.Equal(t, 3, public.Approved())
++	assert.Equal(t, 2, public.ApprovedOf(resource.KindMedical))
++	assert.Equal(t, 1, public.ApprovedOf(resource.KindHousing), "rejected resources are not counted")
++	assert.Zero(t, public.ApprovedOf(resource.KindLegal), "pending resources are not approved")
++	_, hasPending := public.Pending()
++	assert.False(t, hasPending)
++
++	moderated, err := directory.Statistics(ctx, admin)
++	require.NoError(t, err)
++	assert.Equal(t, 3, moderated.Approved())
++	pending, hasPending := moderated.Pending()
++	assert.True(t, hasPending)
++	assert.Equal(t, 2, pending)
++}
++
++func TestStatisticsOnEmptyDirectory(t *testing.T) {
++	directory, _, _ := newDirectory(t)
++	stats, err := directory.Statistics(context.Background(), admin)
++	require.NoError(t, err)
++	assert.Zero(t, stats.Approved())
++	pending, hasPending := stats.Pending()
++	assert.True(t, hasPending, "moderators see an empty queue as zero")
++	assert.Zero(t, pending)
++}
++
++func TestStatisticsWrapStorageErrors(t *testing.T) {
++	directory, repo, _ := newDirectory(t)
++	repo.failWith = errors.New("disk gone")
++	for _, actor := range []security.Principal{anonymous, admin} {
++		_, err := directory.Statistics(context.Background(), actor)
++		assert.ErrorContains(t, err, "disk gone")
++	}
++}
++
+ func TestApproveAndRejectWorkflow(t *testing.T) {
+ 	directory, _, clock := newDirectory(t)
+ 	first, _ := directory.Submit(context.Background(), submission(t, "First", resource.KindEvent))
+diff --git a/apps/queerglobal/internal/httpapi/target.go b/apps/queerglobal/internal/httpapi/target.go
+index 5719c03..ab1fb17 100644
+--- a/apps/queerglobal/internal/httpapi/target.go
++++ b/apps/queerglobal/internal/httpapi/target.go
+@@ -31,6 +31,7 @@ type UseCases interface {
+ 	Submit(ctx context.Context, submission resource.Submission) (*resource.Resource, error)
+ 	Get(ctx context.Context, actor security.Principal, id resource.ID) (*resource.Resource, error)
+ 	List(ctx context.Context, actor security.Principal, criteria resource.Criteria) (resource.Listing, error)
++	Statistics(ctx context.Context, actor security.Principal) (resource.Statistics, error)
+ 	Approve(ctx context.Context, actor security.Principal, id resource.ID) (*resource.Resource, error)
+ 	Reject(ctx context.Context, actor security.Principal, id resource.ID) (*resource.Resource, error)
+ }
+@@ -60,6 +61,8 @@ func NewTarget(useCases UseCases, basePath string) (*route.Router, error) {
+ 	basePath = "/" + strings.Trim(basePath, "/")
+ 	handlers := resourceHandlers{useCases: useCases}
+ 	router := route.NewRouter(ErrorMapper())
++	// Routes are tried in order, so literal paths come before the {id}
++	// placeholder that would also match them.
+ 	routes := []struct {
+ 		method  entity.HTTPMethod
+ 		path    string
+@@ -67,6 +70,7 @@ func NewTarget(useCases UseCases, basePath string) (*route.Router, error) {
+ 	}{
+ 		{entity.HTTPMethodPOST, basePath, handlers.submit},
+ 		{entity.HTTPMethodGET, basePath, handlers.list},
++		{entity.HTTPMethodGET, basePath + "/stats", handlers.statistics},
+ 		{entity.HTTPMethodGET, basePath + "/{id}", handlers.get},
+ 		{entity.HTTPMethodPOST, basePath + "/{id}/approve", handlers.approve},
+ 		{entity.HTTPMethodPOST, basePath + "/{id}/reject", handlers.reject},
+@@ -119,6 +123,14 @@ func (h resourceHandlers) list(ctx context.Context, request entity.ServiceReques
+ 	return entity.NewJSONResponse(http.StatusOK, NewListView(listing))
+ }
+ 
++func (h resourceHandlers) statistics(ctx context.Context, request entity.ServiceRequest, _ pathpattern.Params) (entity.ServiceResponse, error) {
++	statistics, err := h.useCases.Statistics(ctx, security.PrincipalFrom(request))
++	if err != nil {
++		return nil, err
++	}
++	return entity.NewJSONResponse(http.StatusOK, NewStatisticsView(statistics))
++}
++
+ func (h resourceHandlers) get(ctx context.Context, request entity.ServiceRequest, params pathpattern.Params) (entity.ServiceResponse, error) {
+ 	found, err := h.useCases.Get(ctx, security.PrincipalFrom(request), lookupID(params["id"]))
+ 	if err != nil {
+diff --git a/apps/queerglobal/internal/httpapi/target_test.go b/apps/queerglobal/internal/httpapi/target_test.go
+index 7994591..de3c3bf 100644
+--- a/apps/queerglobal/internal/httpapi/target_test.go
++++ b/apps/queerglobal/internal/httpapi/target_test.go
+@@ -21,6 +21,7 @@ import (
+ // fakeUseCases records calls and returns canned results.
+ type fakeUseCases struct {
+ 	item     *resource.Resource
++	stats    resource.Statistics
+ 	err      error
+ 	criteria resource.Criteria
+ 	actor    security.Principal
+@@ -49,6 +50,11 @@ func (f *fakeUseCases) List(_ context.Context, actor security.Principal, c resou
+ 	return resource.Listing{Items: []*resource.Resource{f.item}, Total: 1}, nil
+ }
+ 
++func (f *fakeUseCases) Statistics(_ context.Context, actor security.Principal) (resource.Statistics, error) {
++	f.called, f.actor = "statistics", actor
++	return f.stats, f.err
++}
++
+ func (f *fakeUseCases) Approve(_ context.Context, actor security.Principal, id resource.ID) (*resource.Resource, error) {
+ 	f.called, f.actor, f.id = "approve", actor, id
+ 	return f.item, f.err
+@@ -139,6 +145,44 @@ func TestGetCanonicalisesIDs(t *testing.T) {
+ 	assert.Equal(t, resource.ID("not-a-uuid"), fake.id, "unparseable ids reach the use case, which reports not found")
+ }
+ 
++func TestStatisticsRouteRendersEveryKind(t *testing.T) {
++	fake := &fakeUseCases{stats: resource.NewStatistics(map[resource.Kind]int{resource.KindMedical: 4, resource.KindHousing: 5})}
++	response, err := call(t, fake, entity.HTTPMethodGET, "/api/resource/stats", "", security.Anonymous)
++	require.NoError(t, err)
++
++	assert.Equal(t, "statistics", fake.called, "stats is not taken for an id")
++	assert.False(t, fake.actor.HasRole("admin"))
++	assert.Equal(t, http.StatusOK, response.GetResponseMeta().GetStatusCode())
++	assert.JSONEq(t, `{"approved":9,"byKind":{"medical":4,"financial":0,"business":0,"event":0,"legal":0,"housing":5,"community":0}}`,
++		string(response.GetBody()), "pending is left out entirely")
++}
++
++func TestStatisticsRouteShowsPendingWhenTheUseCaseGivesIt(t *testing.T) {
++	admin := security.NewPrincipal("admin", "admin")
++	for _, pending := range []int{0, 3} {
++		fake := &fakeUseCases{stats: resource.NewStatistics(nil).WithPending(pending)}
++		response, err := call(t, fake, entity.HTTPMethodGET, "/api/resource/stats/", "", admin)
++		require.NoError(t, err)
++
++		assert.True(t, fake.actor.HasRole("admin"))
++		var body map[string]any
++		require.NoError(t, json.Unmarshal(response.GetBody(), &body))
++		assert.Equal(t, float64(pending), body["pending"])
++		assert.Equal(t, float64(0), body["approved"])
++		assert.Len(t, body["byKind"], len(resource.Kinds()))
++	}
++}
++
++func TestStatisticsRouteErrorsAndMethods(t *testing.T) {
++	unexpected := errors.New("disk gone")
++	_, err := call(t, &fakeUseCases{err: unexpected}, entity.HTTPMethodGET, "/api/resource/stats", "", security.Anonymous)
++	assert.ErrorIs(t, err, unexpected)
++
++	_, err = call(t, &fakeUseCases{}, entity.HTTPMethodPOST, "/api/resource/stats", "", security.Anonymous)
++	code, _ := status(t, err)
++	assert.Equal(t, http.StatusMethodNotAllowed, code)
++}
++
+ func TestDecisionRoutes(t *testing.T) {
+ 	for _, action := range []string{"approve", "reject"} {
+ 		fake := &fakeUseCases{item: sampleResource(t)}
+diff --git a/apps/queerglobal/internal/httpapi/view.go b/apps/queerglobal/internal/httpapi/view.go
+index a001460..aff19ee 100644
+--- a/apps/queerglobal/internal/httpapi/view.go
++++ b/apps/queerglobal/internal/httpapi/view.go
+@@ -51,6 +51,27 @@ func NewListView(listing resource.Listing) ListView {
+ 	return ListView{Items: items, Total: listing.Total}
+ }
+ 
++// StatisticsView is the JSON representation of directory statistics.
++// Pending is nil, and left out, for callers who may not see the review queue.
++type StatisticsView struct {
++	Approved int            `json:"approved"`
++	Pending  *int           `json:"pending,omitempty"`
++	ByKind   map[string]int `json:"byKind"`
++}
++
++// NewStatisticsView renders statistics, listing every kind.
++func NewStatisticsView(statistics resource.Statistics) StatisticsView {
++	byKind := make(map[string]int)
++	for _, kind := range resource.Kinds() {
++		byKind[kind.String()] = statistics.ApprovedOf(kind)
++	}
++	view := StatisticsView{Approved: statistics.Approved(), ByKind: byKind}
++	if pending, ok := statistics.Pending(); ok {
++		view.Pending = &pending
++	}
++	return view
++}
++
+ // submissionBody is the JSON a member posts. Unknown fields are refused when
+ // decoding, so the body cannot set id, status or timestamps.
+ type submissionBody struct {
+diff --git a/apps/queerglobal/internal/resource/repository.go b/apps/queerglobal/internal/resource/repository.go
+index 298c268..bdd15fe 100644
+--- a/apps/queerglobal/internal/resource/repository.go
++++ b/apps/queerglobal/internal/resource/repository.go
+@@ -19,4 +19,6 @@ type Repository interface {
+ 	Save(ctx context.Context, resource *Resource) (*Resource, error)
+ 	// Search returns resources matching criteria, newest submission first.
+ 	Search(ctx context.Context, criteria Criteria) (Listing, error)
++	// Count returns how many resources match criteria; its page is ignored.
++	Count(ctx context.Context, criteria Criteria) (int, error)
+ }
+diff --git a/apps/queerglobal/internal/resource/statistics.go b/apps/queerglobal/internal/resource/statistics.go
+new file mode 100644
+index 0000000..d29ef60
+--- /dev/null
++++ b/apps/queerglobal/internal/resource/statistics.go
+@@ -0,0 +1,44 @@
++package resource
++
++// Statistics summarises the directory: approved resources per kind and,
++// for moderators, how many submissions wait for review. Rejected resources
++// are never counted.
++type Statistics struct {
++	approvedByKind map[Kind]int
++	pending        int
++	hasPending     bool
++}
++
++// NewStatistics returns statistics for the given approved counts per kind.
++// Every kind is present; kinds missing from approvedByKind count zero.
++func NewStatistics(approvedByKind map[Kind]int) Statistics {
++	counts := make(map[Kind]int, len(kinds))
++	for _, kind := range kinds {
++		counts[kind] = approvedByKind[kind]
++	}
++	return Statistics{approvedByKind: counts}
++}
++
++// WithPending returns a copy that also reports the review queue length.
++func (s Statistics) WithPending(pending int) Statistics {
++	s.pending = pending
++	s.hasPending = true
++	return s
++}
++
++// Approved returns the number of approved resources.
++func (s Statistics) Approved() int {
++	total := 0
++	for _, count := range s.approvedByKind {
++		total += count
++	}
++	return total
++}
++
++// ApprovedOf returns the number of approved resources of kind.
++func (s Statistics) ApprovedOf(kind Kind) int { return s.approvedByKind[kind] }
++
++// Pending returns the number of resources waiting for review, and false
++// when the statistics were made without it (for callers who may not see
++// the review queue).
++func (s Statistics) Pending() (int, bool) { return s.pending, s.hasPending }
+diff --git a/apps/queerglobal/internal/resource/statistics_test.go b/apps/queerglobal/internal/resource/statistics_test.go
+new file mode 100644
+index 0000000..1efa817
+--- /dev/null
++++ b/apps/queerglobal/internal/resource/statistics_test.go
+@@ -0,0 +1,41 @@
++package resource
++
++import (
++	"testing"
++
++	"github.com/stretchr/testify/assert"
++)
++
++func TestStatisticsListEveryKindAndSumApproved(t *testing.T) {
++	stats := NewStatistics(map[Kind]int{KindMedical: 4, KindHousing: 5, KindEvent: 2})
++
++	assert.Equal(t, 11, stats.Approved())
++	assert.Equal(t, 4, stats.ApprovedOf(KindMedical))
++	assert.Equal(t, 5, stats.ApprovedOf(KindHousing))
++	for _, kind := range []Kind{KindFinancial, KindBusiness, KindLegal, KindCommunity} {
++		assert.Zero(t, stats.ApprovedOf(kind), kind)
++	}
++}
++
++func TestStatisticsIgnoreUnknownKinds(t *testing.T) {
++	stats := NewStatistics(map[Kind]int{"spaceship": 3, KindLegal: 1})
++	assert.Equal(t, 1, stats.Approved())
++	assert.Zero(t, stats.ApprovedOf("spaceship"))
++}
++
++func TestStatisticsReportPendingOnlyWhenGiven(t *testing.T) {
++	stats := NewStatistics(nil)
++	_, ok := stats.Pending()
++	assert.False(t, ok)
++	assert.Zero(t, stats.Approved())
++
++	withPending := stats.WithPending(0)
++	pending, ok := withPending.Pending()
++	assert.True(t, ok, "zero pending is still reported")
++	assert.Zero(t, pending)
++
++	pending, _ = stats.WithPending(3).Pending()
++	assert.Equal(t, 3, pending)
++	_, ok = stats.Pending()
++	assert.False(t, ok, "WithPending returns a copy")
++}
+diff --git a/apps/queerglobal/internal/store/repository.go b/apps/queerglobal/internal/store/repository.go
+index c086c96..ae6692a 100644
+--- a/apps/queerglobal/internal/store/repository.go
++++ b/apps/queerglobal/internal/store/repository.go
+@@ -92,16 +92,7 @@ func (r *Repository) Save(ctx context.Context, item *resource.Resource) (*resour
+ 
+ // Search implements resource.Repository.
+ func (r *Repository) Search(ctx context.Context, criteria resource.Criteria) (resource.Listing, error) {
+-	query := document.Query{
+-		Filters: []document.Filter{{Field: "status", Value: criteria.Status().String()}},
+-		Words:   criteria.Words(),
+-		Limit:   criteria.Limit(),
+-		Offset:  criteria.Offset(),
+-	}
+-	if criteria.Kind() != "" {
+-		query.Filters = append(query.Filters, document.Filter{Field: "kind", Value: criteria.Kind().String()})
+-	}
+-	page, err := r.collection.Find(ctx, query)
++	page, err := r.collection.Find(ctx, toQuery(criteria))
+ 	if err != nil {
+ 		return resource.Listing{}, fmt.Errorf("search resources: %w", err)
+ 	}
+@@ -116,6 +107,29 @@ func (r *Repository) Search(ctx context.Context, criteria resource.Criteria) (re
+ 	return listing, nil
+ }
+ 
++// Count implements resource.Repository.
++func (r *Repository) Count(ctx context.Context, criteria resource.Criteria) (int, error) {
++	count, err := r.collection.Count(ctx, toQuery(criteria))
++	if err != nil {
++		return 0, fmt.Errorf("count resources: %w", err)
++	}
++	return count, nil
++}
++
++// toQuery translates criteria into a document query on the stored fields.
++func toQuery(criteria resource.Criteria) document.Query {
++	query := document.Query{
++		Filters: []document.Filter{{Field: "status", Value: criteria.Status().String()}},
++		Words:   criteria.Words(),
++		Limit:   criteria.Limit(),
++		Offset:  criteria.Offset(),
++	}
++	if criteria.Kind() != "" {
++		query.Filters = append(query.Filters, document.Filter{Field: "kind", Value: criteria.Kind().String()})
++	}
++	return query
++}
++
+ func toDocument(item *resource.Resource) (document.Document, error) {
+ 	snapshot := item.Snapshot()
+ 	data, err := json.Marshal(record{
+diff --git a/apps/queerglobal/internal/store/repository_test.go b/apps/queerglobal/internal/store/repository_test.go
+index ea53422..151976b 100644
+--- a/apps/queerglobal/internal/store/repository_test.go
++++ b/apps/queerglobal/internal/store/repository_test.go
+@@ -138,6 +138,40 @@ func TestSearchFiltersAndOrders(t *testing.T) {
+ 	assert.Equal(t, 3, listing.Total)
+ }
+ 
++func TestCountFiltersByStatusAndKind(t *testing.T) {
++	repo, _ := newRepository(t)
++	ctx := context.Background()
++	add := func(id string, kind resource.Kind, decide func(*resource.Resource, time.Time) error) {
++		item := newResource(t, id, "Resource "+id, kind, "")
++		if decide != nil {
++			require.NoError(t, decide(item, t0))
++		}
++		require.NoError(t, repo.Add(ctx, item))
++	}
++	add("1", resource.KindHousing, (*resource.Resource).Approve)
++	add("2", resource.KindHousing, (*resource.Resource).Approve)
++	add("3", resource.KindMedical, (*resource.Resource).Approve)
++	add("4", resource.KindHousing, nil)
++	add("5", resource.KindHousing, (*resource.Resource).Reject)
++
++	cases := []struct {
++		criteria resource.Criteria
++		want     int
++	}{
++		{resource.NewCriteria(resource.StatusApproved, "", ""), 3},
++		{resource.NewCriteria(resource.StatusApproved, resource.KindHousing, ""), 2},
++		{resource.NewCriteria(resource.StatusApproved, resource.KindLegal, ""), 0},
++		{resource.NewCriteria(resource.StatusPending, "", ""), 1},
++		{resource.NewCriteria(resource.StatusRejected, "", ""), 1},
++		{resource.NewCriteria(resource.StatusApproved, "", "").WithPage(1, 1), 3},
++	}
++	for _, tc := range cases {
++		got, err := repo.Count(ctx, tc.criteria)
++		require.NoError(t, err)
++		assert.Equal(t, tc.want, got, "%s %q", tc.criteria.Status(), tc.criteria.Kind())
++	}
++}
++
+ func TestCorruptStoredDataIsReported(t *testing.T) {
+ 	repo, collection := newRepository(t)
+ 	ctx := context.Background()
+diff --git a/docs/manual-test-steps.md b/docs/manual-test-steps.md
+index fc4b35a..84b229b 100644
+--- a/docs/manual-test-steps.md
++++ b/docs/manual-test-steps.md
+@@ -90,13 +90,24 @@ Checks every screen and the admin flow by hand. Automated layers (unit, integrat
+ 30. `curl -i 'http://localhost:8080/api/resource?status=pending'`
+     Expected: `401` with `{"error":"unauthorized"}`.
+ 
++## Statistics
++
++After the steps above the directory holds two approved resources (medical, housing), no pending ones and one rejected.
++
++31. `curl -s http://localhost:8080/api/resource/stats`
++    Expected: `200` with `{"approved":2,"byKind":{...}}`: `medical` 1, `housing` 1, the other five kinds 0, and no `pending` key. The rejected Spam listing is not counted.
++32. `curl -s -H 'Authorization: Bearer wrong-token' http://localhost:8080/api/resource/stats`
++    Expected: the same `200` answer as step 31 (a wrong token is not an error here).
++33. Submit one more resource (step 9 form or `curl -X POST ... -d '{"title":"Peer support line","kind":"community"}'`), then `curl -s -H 'Authorization: Bearer manual-test-token' http://localhost:8080/api/resource/stats`
++    Expected: the counts of step 31 plus `"pending":1`.
++
+ ## Accessibility spot checks
+ 
+-31. On `/resources/new`, use only the keyboard: Tab through every field and submit.
++34. On `/resources/new`, use only the keyboard: Tab through every field and submit.
+     Expected: each field has a visible focus outline and a spoken label (check with VoiceOver or NVDA); errors are announced.
+-32. In the admin queue with a screen reader, move to an Approve button.
++35. In the admin queue with a screen reader, move to an Approve button.
+     Expected: it is announced as "Approve <title>".
+ 
+ ## Cleanup
+ 
+-33. Stop both servers (Ctrl+C) and delete `/tmp/qg-manual.db*`.
++36. Stop both servers (Ctrl+C) and delete `/tmp/qg-manual.db*`.

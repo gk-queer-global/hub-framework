@@ -1,0 +1,239 @@
+diff --git a/apps/queerglobal/internal/directory/directory.go b/apps/queerglobal/internal/directory/directory.go
+index fa290c3..93cabac 100644
+--- a/apps/queerglobal/internal/directory/directory.go
++++ b/apps/queerglobal/internal/directory/directory.go
+@@ -101,6 +101,24 @@ func (d *Directory) List(ctx context.Context, actor security.Principal, criteria
+ 	return listing, nil
+ }
+ 
++// Stats counts approved resources, in total and per kind (every kind is
++// listed). The pending count is filled in only for moderators.
++func (d *Directory) Stats(ctx context.Context, actor security.Principal) (resource.Stats, error) {
++	approved, err := d.repository.Search(ctx, resource.NewCriteria(resource.StatusApproved, "", ""))
++	if err != nil {
++		return resource.Stats{}, fmt.Errorf("count approved resources: %w", err)
++	}
++	stats := resource.NewStats(approved.Items)
++	if !d.policy.CanModerate(actor) {
++		return stats, nil
++	}
++	pending, err := d.repository.Search(ctx, resource.NewCriteria(resource.StatusPending, "", ""))
++	if err != nil {
++		return resource.Stats{}, fmt.Errorf("count pending resources: %w", err)
++	}
++	return stats.WithPending(pending.Total), nil
++}
++
+ // Approve makes a pending resource public. Moderators only.
+ func (d *Directory) Approve(ctx context.Context, actor security.Principal, id resource.ID) (*resource.Resource, error) {
+ 	return d.decide(ctx, actor, id, "approve", (*resource.Resource).Approve)
+diff --git a/apps/queerglobal/internal/directory/directory_test.go b/apps/queerglobal/internal/directory/directory_test.go
+index 0ffc5a4..746d7ff 100644
+--- a/apps/queerglobal/internal/directory/directory_test.go
++++ b/apps/queerglobal/internal/directory/directory_test.go
+@@ -261,3 +261,38 @@ func TestSystemClockAndRandomIDs(t *testing.T) {
+ 	assert.NoError(t, err)
+ 	assert.False(t, AccessPolicy{}.CanModerate(admin))
+ }
++
++func TestStatsCountsApprovedByKindAndPendingForModerators(t *testing.T) {
++	directory, _, _ := newDirectory(t)
++	ctx := context.Background()
++	clinic, err := directory.Submit(ctx, submission(t, "Clinic", resource.KindMedical))
++	require.NoError(t, err)
++	shelter, err := directory.Submit(ctx, submission(t, "Shelter", resource.KindHousing))
++	require.NoError(t, err)
++	spam, err := directory.Submit(ctx, submission(t, "Spam offer", resource.KindBusiness))
++	require.NoError(t, err)
++	_, err = directory.Submit(ctx, submission(t, "Legal aid", resource.KindLegal))
++	require.NoError(t, err)
++	for _, id := range []resource.ID{clinic.ID(), shelter.ID()} {
++		_, err = directory.Approve(ctx, admin, id)
++		require.NoError(t, err)
++	}
++	_, err = directory.Reject(ctx, admin, spam.ID())
++	require.NoError(t, err)
++
++	public, err := directory.Stats(ctx, anonymous)
++	require.NoError(t, err)
++	assert.Equal(t, 2, public.Approved())
++	assert.Equal(t, map[resource.Kind]int{
++		resource.KindMedical: 1, resource.KindFinancial: 0, resource.KindBusiness: 0, resource.KindEvent: 0,
++		resource.KindLegal: 0, resource.KindHousing: 1, resource.KindCommunity: 0,
++	}, public.ByKind())
++	_, shown := public.Pending()
++	assert.False(t, shown)
++
++	moderated, err := directory.Stats(ctx, admin)
++	require.NoError(t, err)
++	pending, shown := moderated.Pending()
++	assert.True(t, shown)
++	assert.Equal(t, 1, pending)
++}
+diff --git a/apps/queerglobal/internal/httpapi/target.go b/apps/queerglobal/internal/httpapi/target.go
+index 5719c03..4f6e473 100644
+--- a/apps/queerglobal/internal/httpapi/target.go
++++ b/apps/queerglobal/internal/httpapi/target.go
+@@ -33,6 +33,7 @@ type UseCases interface {
+ 	List(ctx context.Context, actor security.Principal, criteria resource.Criteria) (resource.Listing, error)
+ 	Approve(ctx context.Context, actor security.Principal, id resource.ID) (*resource.Resource, error)
+ 	Reject(ctx context.Context, actor security.Principal, id resource.ID) (*resource.Resource, error)
++	Stats(ctx context.Context, actor security.Principal) (resource.Stats, error)
+ }
+ 
+ var _ UseCases = (*directory.Directory)(nil)
+@@ -67,6 +68,8 @@ func NewTarget(useCases UseCases, basePath string) (*route.Router, error) {
+ 	}{
+ 		{entity.HTTPMethodPOST, basePath, handlers.submit},
+ 		{entity.HTTPMethodGET, basePath, handlers.list},
++		// Before {id}: routes match in registration order.
++		{entity.HTTPMethodGET, basePath + "/stats", handlers.stats},
+ 		{entity.HTTPMethodGET, basePath + "/{id}", handlers.get},
+ 		{entity.HTTPMethodPOST, basePath + "/{id}/approve", handlers.approve},
+ 		{entity.HTTPMethodPOST, basePath + "/{id}/reject", handlers.reject},
+@@ -119,6 +122,14 @@ func (h resourceHandlers) list(ctx context.Context, request entity.ServiceReques
+ 	return entity.NewJSONResponse(http.StatusOK, NewListView(listing))
+ }
+ 
++func (h resourceHandlers) stats(ctx context.Context, request entity.ServiceRequest, _ pathpattern.Params) (entity.ServiceResponse, error) {
++	stats, err := h.useCases.Stats(ctx, security.PrincipalFrom(request))
++	if err != nil {
++		return nil, err
++	}
++	return entity.NewJSONResponse(http.StatusOK, NewStatsView(stats))
++}
++
+ func (h resourceHandlers) get(ctx context.Context, request entity.ServiceRequest, params pathpattern.Params) (entity.ServiceResponse, error) {
+ 	found, err := h.useCases.Get(ctx, security.PrincipalFrom(request), lookupID(params["id"]))
+ 	if err != nil {
+diff --git a/apps/queerglobal/internal/httpapi/target_test.go b/apps/queerglobal/internal/httpapi/target_test.go
+index 7994591..c838cb6 100644
+--- a/apps/queerglobal/internal/httpapi/target_test.go
++++ b/apps/queerglobal/internal/httpapi/target_test.go
+@@ -59,6 +59,18 @@ func (f *fakeUseCases) Reject(_ context.Context, actor security.Principal, id re
+ 	return f.item, f.err
+ }
+ 
++func (f *fakeUseCases) Stats(_ context.Context, actor security.Principal) (resource.Stats, error) {
++	f.called, f.actor = "stats", actor
++	if f.err != nil {
++		return resource.Stats{}, f.err
++	}
++	stats := resource.NewStats([]*resource.Resource{f.item})
++	if actor.HasRole("admin") {
++		stats = stats.WithPending(3)
++	}
++	return stats, nil
++}
++
+ func sampleResource(t *testing.T) *resource.Resource {
+ 	t.Helper()
+ 	s, err := resource.NewSubmission(resource.SubmissionInput{Title: "Clinic", Kind: "medical", Link: "https://example.org"})
+@@ -194,3 +206,22 @@ func TestTargetConstructorValidation(t *testing.T) {
+ 	require.NoError(t, err)
+ 	assert.NotNil(t, target)
+ }
++
++func TestStatsIsRoutedBeforeTheIDRoute(t *testing.T) {
++	fake := &fakeUseCases{item: sampleResource(t)}
++	response, err := call(t, fake, entity.HTTPMethodGET, "/api/resource/stats", "", security.Anonymous)
++	require.NoError(t, err)
++
++	assert.Equal(t, "stats", fake.called)
++	assert.Equal(t, http.StatusOK, response.GetResponseMeta().GetStatusCode())
++	assert.JSONEq(t, `{"approved":1,"byKind":{"medical":1,"financial":0,"business":0,"event":0,"legal":0,"housing":0,"community":0}}`,
++		string(response.GetBody()))
++}
++
++func TestStatsShowsPendingToModerators(t *testing.T) {
++	fake := &fakeUseCases{item: sampleResource(t)}
++	response, err := call(t, fake, entity.HTTPMethodGET, "/api/resource/stats", "", security.NewPrincipal("admin", "admin"))
++	require.NoError(t, err)
++	assert.JSONEq(t, `{"approved":1,"pending":3,"byKind":{"medical":1,"financial":0,"business":0,"event":0,"legal":0,"housing":0,"community":0}}`,
++		string(response.GetBody()))
++}
+diff --git a/apps/queerglobal/internal/httpapi/view.go b/apps/queerglobal/internal/httpapi/view.go
+index a001460..e192bbf 100644
+--- a/apps/queerglobal/internal/httpapi/view.go
++++ b/apps/queerglobal/internal/httpapi/view.go
+@@ -42,6 +42,27 @@ func NewResourceView(item *resource.Resource) ResourceView {
+ 	}
+ }
+ 
++// StatsView is the JSON representation of directory statistics. Pending is
++// left out unless the caller may moderate.
++type StatsView struct {
++	Approved int            `json:"approved"`
++	Pending  *int           `json:"pending,omitempty"`
++	ByKind   map[string]int `json:"byKind"`
++}
++
++// NewStatsView renders statistics.
++func NewStatsView(stats resource.Stats) StatsView {
++	byKind := map[string]int{}
++	for kind, count := range stats.ByKind() {
++		byKind[kind.String()] = count
++	}
++	view := StatsView{Approved: stats.Approved(), ByKind: byKind}
++	if pending, ok := stats.Pending(); ok {
++		view.Pending = &pending
++	}
++	return view
++}
++
+ // NewListView renders a listing.
+ func NewListView(listing resource.Listing) ListView {
+ 	items := make([]ResourceView, 0, len(listing.Items))
+diff --git a/apps/queerglobal/internal/resource/stats.go b/apps/queerglobal/internal/resource/stats.go
+new file mode 100644
+index 0000000..5d4c5ba
+--- /dev/null
++++ b/apps/queerglobal/internal/resource/stats.go
+@@ -0,0 +1,47 @@
++package resource
++
++// Stats summarises the public directory: approved resources in total and per
++// kind, and, for moderators only, how many submissions wait for review.
++type Stats struct {
++	approved int
++	byKind   map[Kind]int
++	pending  *int
++}
++
++// NewStats counts approved resources per kind. Every kind is present.
++func NewStats(approved []*Resource) Stats {
++	byKind := make(map[Kind]int, len(kinds))
++	for _, kind := range kinds {
++		byKind[kind] = 0
++	}
++	for _, item := range approved {
++		byKind[item.Submission().Kind()]++
++	}
++	return Stats{approved: len(approved), byKind: byKind}
++}
++
++// WithPending returns a copy that also reports the pending count.
++func (s Stats) WithPending(count int) Stats {
++	s.pending = &count
++	return s
++}
++
++// Approved is the number of approved resources.
++func (s Stats) Approved() int { return s.approved }
++
++// ByKind returns approved resources per kind, every kind included.
++func (s Stats) ByKind() map[Kind]int {
++	copied := make(map[Kind]int, len(s.byKind))
++	for kind, count := range s.byKind {
++		copied[kind] = count
++	}
++	return copied
++}
++
++// Pending returns the pending count and whether it is reported.
++func (s Stats) Pending() (int, bool) {
++	if s.pending == nil {
++		return 0, false
++	}
++	return *s.pending, true
++}

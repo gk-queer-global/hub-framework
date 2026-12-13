@@ -1,0 +1,34 @@
+apiVersion: v1
+specType: Aggregate
+spec:
+  name: resource
+  apiName: api
+  isPublic: true
+  schemaName: Resource
+  schemaVersion: v1
+  handlers:
+    # DELETE, PUT and PATCH have no handler, so the hub answers 405.
+    - methods: ["GET", "POST"]
+      inbound:
+        - name: authenticate
+          description: "Record the admin principal when the bearer token matches; others stay anonymous"
+          type: BearerTokenAuth
+          precedence: 1
+          config:
+            tokenEnv: ADMIN_TOKEN
+            role: admin
+        - name: validateSubmission
+          description: "Check new submissions against resource.schema.json"
+          type: JSONSchemaValidator
+          precedence: 2
+          when:
+            methods: ["POST"]
+            paths: ["/api/resource"]
+          config:
+            schemaName: Resource
+            schemaVersion: v1
+      target:
+        name: resourceDirectory
+        type: ResourceDirectory
+        config:
+          basePath: /api/resource

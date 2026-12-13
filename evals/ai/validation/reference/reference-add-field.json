@@ -1,0 +1,44 @@
+{
+  "solution": {
+    "subject": "reference solution of add-field",
+    "holds": true,
+    "checks": [
+      {
+        "name": "every hidden case passes",
+        "ok": true,
+        "detail": "2/2 passed "
+      },
+      {
+        "name": "every original passes",
+        "ok": true,
+        "detail": "9/9 passed "
+      }
+    ]
+  },
+  "baseline": {
+    "subject": "baseline of add-field on stack reference",
+    "holds": true,
+    "checks": [
+      {
+        "name": "builds",
+        "ok": true,
+        "detail": "build succeeded"
+      },
+      {
+        "name": "every hidden case fails",
+        "ok": true,
+        "detail": "2/2 failed"
+      },
+      {
+        "name": "originals fail only where declared",
+        "ok": true,
+        "detail": "failing: [], declared: []"
+      },
+      {
+        "name": "own tests as declared",
+        "ok": true,
+        "detail": "own tests pass, declared pass"
+      }
+    ]
+  }
+}

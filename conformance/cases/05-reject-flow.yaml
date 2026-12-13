@@ -1,0 +1,15 @@
+name: a rejected resource stays hidden
+steps:
+  - name: submit
+    request: { method: POST, path: /api/resource, json: { title: "Spam listing ${RUN_ID}", kind: community } }
+    expect: { status: 201 }
+    save: { resourceId: id }
+  - name: admin rejects
+    request: { method: POST, path: "/api/resource/${resourceId}/reject", auth: admin }
+    expect: { status: 200, json: { id: "${resourceId}", status: rejected } }
+  - name: public cannot read it
+    request: { method: GET, path: "/api/resource/${resourceId}" }
+    expect: { status: 404 }
+  - name: admin sees it under rejected
+    request: { method: GET, path: "/api/resource?status=rejected", auth: admin }
+    expect: { status: 200, json: { items: { $contains: { id: "${resourceId}", status: rejected } } } }

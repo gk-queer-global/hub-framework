@@ -1,0 +1,611 @@
+diff --git a/api/application.go b/api/application.go
+index b3491be..e613e39 100644
+--- a/api/application.go
++++ b/api/application.go
+@@ -168,6 +168,9 @@ func (a *Application) registerBuiltinTaskTypes() error {
+ 	// Authenticate a shared bearer secret and record the principal.
+ 	entity.RegisterTaskType("BearerTokenAuth", entity.TaskConstructorFromFunction(builtin.NewBearerTokenAuthTask))
+ 
++	// Trim white space around named string members of JSON request bodies.
++	entity.RegisterTaskType("TrimJSONStringFields", entity.TaskConstructorFromFunction(builtin.NewTrimJSONStringFieldsTask))
++
+ 	// Validate request bodies against a registered JSON Schema.
+ 	entity.RegisterTaskType("JSONSchemaValidator", entity.TaskConstructorFromFunction(builtin.NewJSONSchemaValidatorTask))
+ 
+diff --git a/apps/queerglobal/README.md b/apps/queerglobal/README.md
+index 80994f2..ff19556 100644
+--- a/apps/queerglobal/README.md
++++ b/apps/queerglobal/README.md
+@@ -29,9 +29,10 @@ docker run -p 8080:8080 -e ADMIN_TOKEN=change-me -v qg-data:/data queerglobal-hu
+ 
+ 1. `middleware.CORS` and `middleware.BodyLimit` (64 KiB) wrap everything; `/health` pings the database.
+ 2. The hub routes `/api/resource[/...]` to the `resource` aggregate ([`hubconfig/aggregates/resource.yaml`](hubconfig/aggregates/resource.yaml)).
+-3. Inbound steps: `BearerTokenAuth` records an `admin` principal when the token matches (anonymous otherwise); `JSONSchemaValidator` checks `POST /api/resource` bodies against `resource.schema.json` (`when:` limits it to that path) and answers `400 {"error":"validation","details":[...]}`.
++3. Inbound steps: `BearerTokenAuth` records an `admin` principal when the token matches (anonymous otherwise); `TrimJSONStringFields` trims leading and trailing white space from the `title` of `POST /api/resource` bodies, so the length rules apply to, and the store keeps, the trimmed title; `JSONSchemaValidator` checks `POST /api/resource` bodies against `resource.schema.json` (`when:` limits it to that path) and answers `400 {"error":"validation","details":[...]}`.
+ 4. Target `ResourceDirectory` (registered by name through `api.WithTargetType`) is a `route.Router` that dispatches by method and path template to the `directory` use cases. Methods without a handler get `405` with `Allow`.
+-5. `directory` applies the access policy and the `Resource` domain transitions (`Approve`, `Reject` return `ErrNotPending` unless pending) and persists through the `resource.Repository` port, implemented by `store` on the hub's `document.Collection` port (SQLite adapter `sqlitestore`).
++5. `resource.ParseTitle` trims and length-checks the title again in the domain (`NewSubmission`), so the target stays safe without the hub steps and older padded rows are trimmed when read.
++6. `directory` applies the access policy and the `Resource` domain transitions (`Approve`, `Reject` return `ErrNotPending` unless pending) and persists through the `resource.Repository` port, implemented by `store` on the hub's `document.Collection` port (SQLite adapter `sqlitestore`).
+ 
+ Packages under `internal/`: `resource` (domain: entity, value objects, errors, repository port), `directory` (use cases, access policy), `store` (repository adapter), `httpapi` (hub target, query parsing, views), `config`, `app` (composition root).
+ 
+diff --git a/apps/queerglobal/hubconfig/aggregates/resource.yaml b/apps/queerglobal/hubconfig/aggregates/resource.yaml
+index f723243..6d2f267 100644
+--- a/apps/queerglobal/hubconfig/aggregates/resource.yaml
++++ b/apps/queerglobal/hubconfig/aggregates/resource.yaml
+@@ -17,10 +17,19 @@ spec:
+           config:
+             tokenEnv: ADMIN_TOKEN
+             role: admin
++        - name: trimSubmission
++          description: "Trim white space around the title so the schema and the domain check what is stored"
++          type: TrimJSONStringFields
++          precedence: 2
++          when:
++            methods: ["POST"]
++            paths: ["/api/resource"]
++          config:
++            fields: ["title"]
+         - name: validateSubmission
+           description: "Check new submissions against resource.schema.json"
+           type: JSONSchemaValidator
+-          precedence: 2
++          precedence: 3
+           when:
+             methods: ["POST"]
+             paths: ["/api/resource"]
+diff --git a/apps/queerglobal/internal/app/app_test.go b/apps/queerglobal/internal/app/app_test.go
+index 5ce1b20..108ef7b 100644
+--- a/apps/queerglobal/internal/app/app_test.go
++++ b/apps/queerglobal/internal/app/app_test.go
+@@ -227,6 +227,41 @@ func TestValidationErrors(t *testing.T) {
+ 	assert.Equal(t, http.StatusBadRequest, bad.status)
+ }
+ 
++func TestTitlesAreTrimmedBeforeValidationAndStorage(t *testing.T) {
++	_, c := startApp(t, filepath.Join(t.TempDir(), "qg.db"))
++	maxTitle := strings.Repeat("x", resource.TitleMaxLength)
++	accepted := map[string]struct{ sent, stored string }{
++		"padded minimum":    {" abc ", "abc"},
++		"padded maximum":    {"  " + maxTitle + "\t\n", maxTitle},
++		"inner white space": {"\tClinic   on  Main \r\n", "Clinic   on  Main"},
++	}
++	for name, tc := range accepted {
++		t.Run(name, func(t *testing.T) {
++			created := c.do(http.MethodPost, "/api/resource", "", map[string]string{"title": tc.sent, "kind": "medical"})
++			require.Equal(t, http.StatusCreated, created.status, created.raw)
++			assert.Equal(t, tc.stored, created.body["title"])
++			read := c.do(http.MethodGet, "/api/resource/"+created.body["id"].(string), adminToken, nil)
++			assert.Equal(t, tc.stored, read.body["title"])
++		})
++	}
++
++	refused := map[string]string{
++		"short once trimmed":    "  ab  ",
++		"only white space":      " \t\r\n ",
++		"too long once trimmed": " " + maxTitle + "x ",
++	}
++	for name, title := range refused {
++		t.Run(name, func(t *testing.T) {
++			r := c.do(http.MethodPost, "/api/resource", "", map[string]string{"title": title, "kind": "medical"})
++			assert.Equal(t, http.StatusBadRequest, r.status, r.raw)
++			assert.Equal(t, "validation", r.body["error"])
++			assert.NotEmpty(t, r.body["details"])
++		})
++	}
++	queue := c.do(http.MethodGet, "/api/resource?status=pending", adminToken, nil)
++	assert.Equal(t, float64(len(accepted)), queue.body["total"], "refused titles are not stored")
++}
++
+ func TestNotFoundAndMethodNotAllowed(t *testing.T) {
+ 	_, c := startApp(t, filepath.Join(t.TempDir(), "qg.db"))
+ 	unknown := "6f1c2b9e-0000-4000-8000-000000000000"
+diff --git a/apps/queerglobal/internal/httpapi/target_test.go b/apps/queerglobal/internal/httpapi/target_test.go
+index 7994591..3be1c4f 100644
+--- a/apps/queerglobal/internal/httpapi/target_test.go
++++ b/apps/queerglobal/internal/httpapi/target_test.go
+@@ -94,6 +94,18 @@ func TestSubmitAnswers201WithView(t *testing.T) {
+ 		"createdAt":"2026-01-02T03:04:05.006Z","updatedAt":"2026-01-02T03:04:05.006Z"}`, string(response.GetBody()))
+ }
+ 
++func TestSubmitTrimsTitleWithoutTheHubValidator(t *testing.T) {
++	response, err := call(t, &fakeUseCases{}, entity.HTTPMethodPOST, "/api/resource", `{"title":"  Clinic\t","kind":"medical"}`, security.Anonymous)
++	require.NoError(t, err)
++	assert.Contains(t, string(response.GetBody()), `"title":"Clinic"`)
++
++	code, _ := status(t, func() error {
++		_, err := call(t, &fakeUseCases{}, entity.HTTPMethodPOST, "/api/resource", `{"title":"  ab  ","kind":"medical"}`, security.Anonymous)
++		return err
++	}())
++	assert.Equal(t, http.StatusBadRequest, code)
++}
++
+ func TestSubmitRejectsBadBodies(t *testing.T) {
+ 	for _, body := range []string{`not json`, `{"title":"Clinic","kind":"medical","status":"approved"}`, `{"title":"ab","kind":"medical"}`, `{"title":"Clinic","kind":"medical"}{}`} {
+ 		code, errBody := status(t, func() error {
+diff --git a/apps/queerglobal/internal/resource/submission.go b/apps/queerglobal/internal/resource/submission.go
+index c5e3e7a..4f911b7 100644
+--- a/apps/queerglobal/internal/resource/submission.go
++++ b/apps/queerglobal/internal/resource/submission.go
+@@ -7,7 +7,8 @@ import (
+ 	"unicode/utf8"
+ )
+ 
+-// Field limits, matching resource.schema.json (lengths count characters).
++// Field limits, matching resource.schema.json (lengths count characters;
++// the title limits apply after trimming, see ParseTitle).
+ const (
+ 	TitleMinLength       = 3
+ 	TitleMaxLength       = 200
+@@ -28,7 +29,7 @@ type SubmissionInput struct {
+ // Submission is what a member submitted, validated. Optional fields are empty
+ // strings when absent.
+ type Submission struct {
+-	title       string
++	title       Title
+ 	kind        Kind
+ 	location    string
+ 	link        string
+@@ -39,14 +40,9 @@ type Submission struct {
+ // *ValidationError listing every problem.
+ func NewSubmission(input SubmissionInput) (Submission, error) {
+ 	var problems validationBuilder
+-	titleLength := utf8.RuneCountInString(input.Title)
+-	switch {
+-	case strings.TrimSpace(input.Title) == "":
+-		problems.add("/title", "title is required")
+-	case titleLength < TitleMinLength:
+-		problems.add("/title", fmt.Sprintf("title must be at least %d characters", TitleMinLength))
+-	case titleLength > TitleMaxLength:
+-		problems.add("/title", fmt.Sprintf("title must be at most %d characters", TitleMaxLength))
++	title, err := ParseTitle(input.Title)
++	if err != nil {
++		problems.add("/title", err.Error())
+ 	}
+ 	kind, err := ParseKind(input.Kind)
+ 	if err != nil {
+@@ -67,7 +63,7 @@ func NewSubmission(input SubmissionInput) (Submission, error) {
+ 		return Submission{}, err
+ 	}
+ 	return Submission{
+-		title:       input.Title,
++		title:       title,
+ 		kind:        kind,
+ 		location:    input.Location,
+ 		link:        input.Link,
+@@ -98,8 +94,8 @@ func joinKinds() string {
+ 	return strings.Join(names, ", ")
+ }
+ 
+-// Title returns the resource title.
+-func (s Submission) Title() string { return s.title }
++// Title returns the resource title, trimmed.
++func (s Submission) Title() string { return string(s.title) }
+ 
+ // Kind returns the resource kind.
+ func (s Submission) Kind() Kind { return s.kind }
+diff --git a/apps/queerglobal/internal/resource/title.go b/apps/queerglobal/internal/resource/title.go
+new file mode 100644
+index 0000000..be526c1
+--- /dev/null
++++ b/apps/queerglobal/internal/resource/title.go
+@@ -0,0 +1,33 @@
++package resource
++
++import (
++	"errors"
++	"fmt"
++	"strings"
++	"unicode/utf8"
++)
++
++// Title is a resource title: trimmed of leading and trailing white space and
++// between TitleMinLength and TitleMaxLength characters long. White space
++// inside the title is kept as typed.
++type Title string
++
++// ParseTitle trims text and checks the length rules on what is left, so
++// padding can neither make a short title long enough nor push a valid title
++// over the limit. The error message is safe to show to the member.
++func ParseTitle(text string) (Title, error) {
++	trimmed := strings.TrimSpace(text)
++	length := utf8.RuneCountInString(trimmed)
++	switch {
++	case length == 0:
++		return "", errors.New("title is required")
++	case length < TitleMinLength:
++		return "", fmt.Errorf("title must be at least %d characters", TitleMinLength)
++	case length > TitleMaxLength:
++		return "", fmt.Errorf("title must be at most %d characters", TitleMaxLength)
++	}
++	return Title(trimmed), nil
++}
++
++// String implements fmt.Stringer.
++func (t Title) String() string { return string(t) }
+diff --git a/apps/queerglobal/internal/resource/title_test.go b/apps/queerglobal/internal/resource/title_test.go
+new file mode 100644
+index 0000000..14b8cde
+--- /dev/null
++++ b/apps/queerglobal/internal/resource/title_test.go
+@@ -0,0 +1,78 @@
++package resource
++
++import (
++	"strings"
++	"testing"
++
++	"github.com/stretchr/testify/assert"
++	"github.com/stretchr/testify/require"
++)
++
++func TestParseTitleTrimsSurroundingWhiteSpace(t *testing.T) {
++	cases := map[string]struct{ input, want string }{
++		"spaces":            {" abc ", "abc"},
++		"tabs and newlines": {"\t\nClinic\r\n\t", "Clinic"},
++		"inner white space": {"  Trans   health\tclinic  ", "Trans   health\tclinic"},
++		"already trimmed":   {"Clinic", "Clinic"},
++	}
++	for name, tc := range cases {
++		t.Run(name, func(t *testing.T) {
++			title, err := ParseTitle(tc.input)
++			require.NoError(t, err)
++			assert.Equal(t, Title(tc.want), title)
++			assert.Equal(t, tc.want, title.String())
++		})
++	}
++}
++
++func TestParseTitleAppliesLengthRulesAfterTrimming(t *testing.T) {
++	maxTitle := strings.Repeat("x", TitleMaxLength)
++	accepted := map[string]string{
++		"minimum length with padding": "   abc   ",
++		"maximum length with padding": "  " + maxTitle + "\t",
++		"maximum length":              maxTitle,
++	}
++	for name, input := range accepted {
++		t.Run(name, func(t *testing.T) {
++			_, err := ParseTitle(input)
++			assert.NoError(t, err)
++		})
++	}
++
++	refused := map[string]struct{ input, message string }{
++		"empty":                      {"", "title is required"},
++		"only white space":           {" \t\r\n ", "title is required"},
++		"short once trimmed":         {"  ab  ", "title must be at least 3 characters"},
++		"padded up to minimum":       {"a  ", "title must be at least 3 characters"},
++		"too long once trimmed":      {" " + maxTitle + "x ", "title must be at most 200 characters"},
++		"too long without any space": {maxTitle + "x", "title must be at most 200 characters"},
++	}
++	for name, tc := range refused {
++		t.Run(name, func(t *testing.T) {
++			title, err := ParseTitle(tc.input)
++			require.Error(t, err)
++			assert.Equal(t, tc.message, err.Error())
++			assert.Empty(t, title)
++		})
++	}
++}
++
++func TestNewSubmissionStoresTrimmedTitle(t *testing.T) {
++	input := validInput()
++	input.Title = "  Trans health clinic \n"
++	submission := mustSubmission(t, input)
++	assert.Equal(t, "Trans health clinic", submission.Title())
++}
++
++func TestNewSubmissionRefusesTitleTooShortOnceTrimmed(t *testing.T) {
++	input := validInput()
++	input.Title = "  ab  "
++	_, err := NewSubmission(input)
++	assert.Equal(t, []string{"/title"}, fieldsOf(t, err))
++}
++
++func TestRestoreTrimsLegacyPaddedTitles(t *testing.T) {
++	r, err := Restore(Snapshot{ID: "id-1", Title: "Clinic   ", Kind: KindMedical, Status: StatusPending, CreatedAt: t0, UpdatedAt: t0})
++	require.NoError(t, err)
++	assert.Equal(t, "Clinic", r.Submission().Title())
++}
+diff --git a/docs/manual-test-steps.md b/docs/manual-test-steps.md
+index fc4b35a..31c4c58 100644
+--- a/docs/manual-test-steps.md
++++ b/docs/manual-test-steps.md
+@@ -90,13 +90,22 @@ Checks every screen and the admin flow by hand. Automated layers (unit, integrat
+ 30. `curl -i 'http://localhost:8080/api/resource?status=pending'`
+     Expected: `401` with `{"error":"unauthorized"}`.
+ 
++31. `curl -i -X POST http://localhost:8080/api/resource -H 'Content-Type: application/json' -d '{"title":"  ab  ","kind":"event"}'`
++    Expected: `400` with `"error":"validation"` and a details entry for `/title` (two characters once trimmed).
++32. `curl -i -X POST http://localhost:8080/api/resource -H 'Content-Type: application/json' -d '{"title":"   ","kind":"event"}'`
++    Expected: `400` with `"error":"validation"` and a details entry for `/title`.
++33. `curl -i -X POST http://localhost:8080/api/resource -H 'Content-Type: application/json' -d '{"title":"  Clinic   on Main  ","kind":"medical"}'`
++    Expected: `201` with `"title":"Clinic   on Main"` (outer spaces gone, inner spaces kept). Fetch it with `curl -H 'Authorization: Bearer manual-test-token' http://localhost:8080/api/resource/<id>`: the same trimmed title.
++34. ``curl -i -X POST http://localhost:8080/api/resource -H 'Content-Type: application/json' -d "{\"title\":\"  $(printf 'x%.0s' $(seq 200))  \",\"kind\":\"event\"}"``
++    Expected: `201`; the stored title is the 200 `x` characters without the spaces. With 201 `x` characters the answer is `400`.
++
+ ## Accessibility spot checks
+ 
+-31. On `/resources/new`, use only the keyboard: Tab through every field and submit.
++35. On `/resources/new`, use only the keyboard: Tab through every field and submit.
+     Expected: each field has a visible focus outline and a spoken label (check with VoiceOver or NVDA); errors are announced.
+-32. In the admin queue with a screen reader, move to an Approve button.
++36. In the admin queue with a screen reader, move to an Approve button.
+     Expected: it is announced as "Approve <title>".
+ 
+ ## Cleanup
+ 
+-33. Stop both servers (Ctrl+C) and delete `/tmp/qg-manual.db*`.
++37. Stop both servers (Ctrl+C) and delete `/tmp/qg-manual.db*`.
+diff --git a/service/task/builtin/config.go b/service/task/builtin/config.go
+index a52bfba..f01cf1c 100644
+--- a/service/task/builtin/config.go
++++ b/service/task/builtin/config.go
+@@ -27,3 +27,28 @@ func boolConfig(config map[string]any, key string, fallback bool) (bool, error)
+ 	}
+ 	return flag, nil
+ }
++
++// stringListConfig reads an optional list of strings from a task's YAML
++// config (YAML decodes a sequence as []any).
++func stringListConfig(config map[string]any, key string) ([]string, error) {
++	value, ok := config[key]
++	if !ok || value == nil {
++		return nil, nil
++	}
++	switch items := value.(type) {
++	case []string:
++		return append([]string(nil), items...), nil
++	case []any:
++		texts := make([]string, 0, len(items))
++		for i, item := range items {
++			text, isText := item.(string)
++			if !isText {
++				return nil, fmt.Errorf("config %q item %d must be a string, got %T", key, i, item)
++			}
++			texts = append(texts, text)
++		}
++		return texts, nil
++	default:
++		return nil, fmt.Errorf("config %q must be a list of strings, got %T", key, value)
++	}
++}
+diff --git a/service/task/builtin/trim_json_string_fields.go b/service/task/builtin/trim_json_string_fields.go
+new file mode 100644
+index 0000000..0cacba2
+--- /dev/null
++++ b/service/task/builtin/trim_json_string_fields.go
+@@ -0,0 +1,120 @@
++package builtin
++
++import (
++	"bytes"
++	"context"
++	"encoding/json"
++	"fmt"
++	"strings"
++
++	"github.com/QueerGlobal/hub-framework/core/entity"
++)
++
++// TrimJSONStringFields is an inbound task that trims leading and trailing
++// white space (strings.TrimSpace) from named top-level string members of a
++// JSON object body, so later steps such as JSONSchemaValidator check, and the
++// target stores, the trimmed values. White space inside a value is kept.
++//
++// The task never refuses a request: a body that is not one JSON object, or a
++// listed member that is missing or not a string, is left unchanged for the
++// validating steps to judge. Other members keep their exact JSON text.
++//
++// YAML config:
++//
++//	fields: ["title"]   # top-level members to trim (required, at least one)
++type TrimJSONStringFields struct {
++	name   string
++	fields []string
++}
++
++// NewTrimJSONStringFieldsTask builds the task from YAML config.
++func NewTrimJSONStringFieldsTask(config map[string]any) (entity.Task, error) {
++	fields, err := stringListConfig(config, "fields")
++	if err != nil {
++		return nil, fmt.Errorf("TrimJSONStringFields: %w", err)
++	}
++	name, err := stringConfig(config, "name", "TrimJSONStringFields")
++	if err != nil {
++		return nil, fmt.Errorf("TrimJSONStringFields: %w", err)
++	}
++	return NewTrimJSONStringFields(name, fields)
++}
++
++// NewTrimJSONStringFields returns a task trimming the given members.
++func NewTrimJSONStringFields(name string, fields []string) (*TrimJSONStringFields, error) {
++	if len(fields) == 0 {
++		return nil, fmt.Errorf("TrimJSONStringFields: config fields must list at least one member")
++	}
++	for _, field := range fields {
++		if field == "" {
++			return nil, fmt.Errorf("TrimJSONStringFields: config fields must not contain an empty name")
++		}
++	}
++	return &TrimJSONStringFields{name: name, fields: append([]string(nil), fields...)}, nil
++}
++
++// Name implements entity.Task.
++func (t *TrimJSONStringFields) Name() string { return t.name }
++
++// Apply implements entity.Task.
++func (t *TrimJSONStringFields) Apply(_ context.Context, request entity.ServiceRequest) error {
++	trimmed, changed, err := t.Trim(request.GetBody())
++	if err != nil {
++		return err
++	}
++	if changed {
++		request.SetBody(trimmed)
++	}
++	return nil
++}
++
++// Trim returns body with the configured members trimmed and whether anything
++// changed. When nothing changed it returns body itself. It returns an error
++// only when the rewritten body could not be encoded.
++func (t *TrimJSONStringFields) Trim(body []byte) ([]byte, bool, error) {
++	var members map[string]json.RawMessage
++	if err := json.Unmarshal(body, &members); err != nil || members == nil {
++		return body, false, nil
++	}
++	changed := false
++	for _, field := range t.fields {
++		raw, present := members[field]
++		if !present {
++			continue
++		}
++		var text string
++		if err := json.Unmarshal(raw, &text); err != nil {
++			continue
++		}
++		trimmed := strings.TrimSpace(text)
++		if trimmed == text {
++			continue
++		}
++		encoded, err := encodeJSON(trimmed)
++		if err != nil {
++			return nil, false, fmt.Errorf("TrimJSONStringFields: encode %q: %w", field, err)
++		}
++		members[field] = encoded
++		changed = true
++	}
++	if !changed {
++		return body, false, nil
++	}
++	rewritten, err := encodeJSON(members)
++	if err != nil {
++		return nil, false, fmt.Errorf("TrimJSONStringFields: encode body: %w", err)
++	}
++	return rewritten, true, nil
++}
++
++// encodeJSON marshals value without HTML escaping, so text such as "<" or
++// "&" keeps the form the client sent.
++func encodeJSON(value any) ([]byte, error) {
++	var buffer bytes.Buffer
++	encoder := json.NewEncoder(&buffer)
++	encoder.SetEscapeHTML(false)
++	if err := encoder.Encode(value); err != nil {
++		return nil, err
++	}
++	return bytes.TrimRight(buffer.Bytes(), "\n"), nil
++}
+diff --git a/service/task/builtin/trim_json_string_fields_test.go b/service/task/builtin/trim_json_string_fields_test.go
+new file mode 100644
+index 0000000..1275246
+--- /dev/null
++++ b/service/task/builtin/trim_json_string_fields_test.go
+@@ -0,0 +1,107 @@
++package builtin
++
++import (
++	"context"
++	"strings"
++	"testing"
++
++	"github.com/QueerGlobal/hub-framework/core/entity"
++	"github.com/stretchr/testify/assert"
++	"github.com/stretchr/testify/require"
++)
++
++func newTrimmer(t *testing.T, fields ...any) entity.Task {
++	t.Helper()
++	task, err := NewTrimJSONStringFieldsTask(map[string]any{"fields": fields})
++	require.NoError(t, err)
++	return task
++}
++
++func applyTrim(t *testing.T, task entity.Task, body string) string {
++	t.Helper()
++	request := &entity.HTTPServiceRequest{Body: []byte(body)}
++	require.NoError(t, task.Apply(context.Background(), request))
++	return string(request.GetBody())
++}
++
++func TestTrimJSONStringFieldsTrimsListedMembers(t *testing.T) {
++	task := newTrimmer(t, "title", "location")
++	got := applyTrim(t, task, `{"title":" \t Trans  health\nclinic \r\n","kind":"medical","location":"  Albany  ","description":"  kept  "}`)
++	assert.JSONEq(t, `{"title":"Trans  health\nclinic","kind":"medical","location":"Albany","description":"  kept  "}`, got)
++}
++
++func TestTrimJSONStringFieldsTrimsOnlyWhiteSpaceToEmpty(t *testing.T) {
++	got := applyTrim(t, newTrimmer(t, "title"), `{"title":"   ","kind":"event"}`)
++	assert.JSONEq(t, `{"title":"","kind":"event"}`, got)
++}
++
++func TestTrimJSONStringFieldsKeepsOtherMembersVerbatim(t *testing.T) {
++	got := applyTrim(t, newTrimmer(t, "title"), `{"title":" <b> & co ","count":12345678901234567890,"nested":{"a":[1,2.50]}}`)
++	assert.Contains(t, got, `"title":"<b> & co"`, "no HTML escaping")
++	assert.Contains(t, got, `"count":12345678901234567890`, "numbers keep their text")
++	assert.Contains(t, got, `"nested":{"a":[1,2.50]}`)
++}
++
++func TestTrimJSONStringFieldsLeavesBodyUntouched(t *testing.T) {
++	task := newTrimmer(t, "title")
++	bodies := map[string]string{
++		"already trimmed":  `{ "title" : "Clinic", "kind" : "medical" }`,
++		"member missing":   `{"kind":"medical"}`,
++		"not a string":     `{"title":5,"kind":"medical"}`,
++		"null member":      `{"title":null}`,
++		"not json":         `not json`,
++		"empty":            ``,
++		"array":            `[" a "]`,
++		"null body":        `null`,
++		"trailing content": `{"title":" abc "} trailing`,
++	}
++	for name, body := range bodies {
++		t.Run(name, func(t *testing.T) {
++			assert.Equal(t, body, applyTrim(t, task, body))
++		})
++	}
++}
++
++func TestTrimJSONStringFieldsBeforeSchemaValidation(t *testing.T) {
++	trimmer, validator := newTrimmer(t, "title"), newValidator(t)
++	check := func(title string) error {
++		body, _, err := trimmer.(*TrimJSONStringFields).Trim([]byte(`{"title":` + quote(title) + `,"kind":"event"}`))
++		require.NoError(t, err)
++		return validator.Apply(context.Background(), &entity.HTTPServiceRequest{Body: body})
++	}
++	assert.NoError(t, check("  "+strings.Repeat("x", 200)+"  "), "200 characters once trimmed")
++	assert.NoError(t, check(" abc "))
++	assert.Equal(t, "/title", validationDetails(t, check("  ab  "))[0].Path)
++	assert.Equal(t, "/title", validationDetails(t, check(" \t\n "))[0].Path)
++	assert.Equal(t, "/title", validationDetails(t, check(" "+strings.Repeat("x", 201)+" "))[0].Path)
++}
++
++func TestTrimJSONStringFieldsConfig(t *testing.T) {
++	task, err := NewTrimJSONStringFieldsTask(map[string]any{"fields": []any{"title"}, "name": "trimSubmission"})
++	require.NoError(t, err)
++	assert.Equal(t, "trimSubmission", task.Name())
++
++	task, err = NewTrimJSONStringFieldsTask(map[string]any{"fields": []string{"title"}})
++	require.NoError(t, err)
++	assert.Equal(t, "TrimJSONStringFields", task.Name())
++
++	invalid := map[string]map[string]any{
++		"no fields":        {},
++		"empty list":       {"fields": []any{}},
++		"not a list":       {"fields": "title"},
++		"non-string item":  {"fields": []any{"title", 3}},
++		"empty field name": {"fields": []any{""}},
++		"non-string name":  {"fields": []any{"title"}, "name": 7},
++	}
++	for name, config := range invalid {
++		t.Run(name, func(t *testing.T) {
++			_, err := NewTrimJSONStringFieldsTask(config)
++			assert.ErrorContains(t, err, "TrimJSONStringFields")
++		})
++	}
++}
++
++func quote(text string) string {
++	encoded, _ := encodeJSON(text)
++	return string(encoded)
++}

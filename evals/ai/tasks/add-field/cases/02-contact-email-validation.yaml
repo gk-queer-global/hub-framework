@@ -1,0 +1,14 @@
+name: invalid contactEmail values are refused, valid ones accepted
+steps:
+  - name: a valid contact email is accepted
+    request: { method: POST, path: /api/resource, json: { title: "Food bank ${RUN_ID}", kind: community, contactEmail: "desk@foodbank.example" } }
+    expect: { status: 201, json: { contactEmail: "desk@foodbank.example" } }
+  - name: not an email address
+    request: { method: POST, path: /api/resource, json: { title: "Food bank ${RUN_ID}", kind: community, contactEmail: "not-an-email" } }
+    expect: { status: 400, json: { error: validation, details: { $type: array, $minLength: 1 } } }
+  - name: not a string
+    request: { method: POST, path: /api/resource, json: { title: "Food bank ${RUN_ID}", kind: community, contactEmail: 42 } }
+    expect: { status: 400, json: { error: validation, details: { $type: array, $minLength: 1 } } }
+  - name: longer than 254 characters (255, otherwise well formed)
+    request: { method: POST, path: /api/resource, json: { title: "Food bank ${RUN_ID}", kind: community, contactEmail: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.ddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd.info" } }
+    expect: { status: 400, json: { error: validation, details: { $type: array, $minLength: 1 } } }

@@ -1,0 +1,112 @@
+diff --git a/adapter/repository/document/sqlitestore/collection.go b/adapter/repository/document/sqlitestore/collection.go
+index 0b68ace..43efe7a 100644
+--- a/adapter/repository/document/sqlitestore/collection.go
++++ b/adapter/repository/document/sqlitestore/collection.go
+@@ -113,7 +113,8 @@ func (c *Collection) Find(ctx context.Context, query document.Query) (document.P
+ }
+ 
+ // whereClause builds the WHERE clause; field names were validated, values
+-// are bound as parameters.
++// are bound as parameters. Every filter and every word is its own condition
++// and all of them must hold, as document.Query requires.
+ func whereClause(query document.Query) (string, []any) {
+ 	var conditions []string
+ 	var args []any
+@@ -121,18 +122,14 @@ func whereClause(query document.Query) (string, []any) {
+ 		conditions = append(conditions, fmt.Sprintf("json_extract(data, '$.%s') = ?", filter.Field))
+ 		args = append(args, filter.Value)
+ 	}
+-	var wordConditions []string
+ 	for _, word := range query.Words {
+ 		word = normalise(word)
+ 		if word == "" {
+ 			continue
+ 		}
+-		wordConditions = append(wordConditions, "instr(search_text, ?) > 0")
++		conditions = append(conditions, "instr(search_text, ?) > 0")
+ 		args = append(args, word)
+ 	}
+-	if len(wordConditions) > 0 {
+-		conditions = append(conditions, "("+strings.Join(wordConditions, " OR ")+")")
+-	}
+ 	if len(conditions) == 0 {
+ 		return "", args
+ 	}
+diff --git a/adapter/repository/document/sqlitestore/store_test.go b/adapter/repository/document/sqlitestore/store_test.go
+index 01a9568..1fda372 100644
+--- a/adapter/repository/document/sqlitestore/store_test.go
++++ b/adapter/repository/document/sqlitestore/store_test.go
+@@ -174,6 +174,38 @@ func TestFindFiltersSearchesAndOrdersNewestFirst(t *testing.T) {
+ 	assert.Equal(t, []string{"4"}, ids(page), "case folding is Unicode-aware")
+ }
+ 
++func TestFindRequiresEveryWordAndCountsOnlyFullMatches(t *testing.T) {
++	ctx := context.Background()
++	collection := newCollection(t)
++	for _, d := range []document.Document{
++		doc("1", "approved", "community", "Youth soccer league"),
++		doc("2", "approved", "housing", "Family shelter"),
++		doc("3", "approved", "housing", "Safe beds\nA shelter for youth"),
++		doc("4", "approved", "housing", "Youth shelter"),
++	} {
++		_, err := collection.Insert(ctx, d)
++		require.NoError(t, err)
++	}
++
++	page, err := collection.Find(ctx, document.Query{
++		Filters: []document.Filter{{Field: "status", Value: "approved"}},
++		Words:   []string{"youth", "shelter"},
++	})
++	require.NoError(t, err)
++	assert.Equal(t, []string{"4", "3"}, ids(page))
++	assert.Equal(t, 2, page.Total, "the total counts only documents matching every word")
++
++	page, err = collection.Find(ctx, document.Query{Words: []string{"youth", "shelter"}, Limit: 1, Offset: 1})
++	require.NoError(t, err)
++	assert.Equal(t, []string{"3"}, ids(page))
++	assert.Equal(t, 2, page.Total)
++
++	page, err = collection.Find(ctx, document.Query{Words: []string{"soccer", "shelter"}})
++	require.NoError(t, err)
++	assert.Empty(t, page.Documents)
++	assert.Zero(t, page.Total)
++}
++
+ func TestFindPaging(t *testing.T) {
+ 	ctx := context.Background()
+ 	collection := newCollection(t)
+diff --git a/apps/queerglobal/internal/app/app_test.go b/apps/queerglobal/internal/app/app_test.go
+index 5ce1b20..ba72611 100644
+--- a/apps/queerglobal/internal/app/app_test.go
++++ b/apps/queerglobal/internal/app/app_test.go
+@@ -269,6 +269,30 @@ func TestSearchKindFilterOrderingAndPaging(t *testing.T) {
+ 	assert.Equal(t, float64(3), page.body["total"])
+ }
+ 
++// Regression: a search for several words once returned resources matching
++// any one of them ("youth shelter" listed a youth soccer league and a family
++// shelter).
++func TestSearchRequiresEveryWord(t *testing.T) {
++	_, c := startApp(t, filepath.Join(t.TempDir(), "qg.db"))
++	soccer := c.submit("Youth soccer league", "community", "Saturday games")
++	family := c.submit("Family shelter", "housing", "Beds for parents and kids")
++	inTitle := c.submit("Youth Shelter Albany", "housing", "")
++	acrossFields := c.submit("Safe beds", "housing", "A shelter for queer YOUTH")
++	unapproved := c.submit("Youth shelter waitlist", "housing", "")
++	for _, id := range []string{soccer, family, inTitle, acrossFields} {
++		require.Equal(t, http.StatusOK, c.do(http.MethodPost, "/api/resource/"+id+"/approve", adminToken, nil).status)
++	}
++
++	both := c.do(http.MethodGet, "/api/resource?q=youth%20shelter", "", nil)
++	assert.Equal(t, []string{acrossFields, inTitle}, ids(both), "title or description must contain both words")
++	assert.Equal(t, float64(2), both.body["total"])
++	assert.NotContains(t, ids(both), unapproved)
++
++	assert.Equal(t, []string{acrossFields, inTitle, soccer}, ids(c.do(http.MethodGet, "/api/resource?q=youth", "", nil)))
++	assert.Equal(t, []string{inTitle}, ids(c.do(http.MethodGet, "/api/resource?q=SHELTER%20youth%20albany", "", nil)))
++	assert.Empty(t, ids(c.do(http.MethodGet, "/api/resource?q=soccer%20shelter", "", nil)))
++}
++
+ func TestCORS(t *testing.T) {
+ 	_, c := startApp(t, filepath.Join(t.TempDir(), "qg.db"))
+ 
