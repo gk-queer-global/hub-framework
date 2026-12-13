@@ -1,0 +1,198 @@
+# Stack A: the existing stack. Go hub app (SQLite, pure Go) for the API,
+# plus the separate Create React App frontend (qg-frontend-v2) that calls it.
+# Every ${NAME} can be overridden from the environment.
+id: A
+name: "Existing: Go hub (SQLite) + CRA frontend"
+description: Go hub app apps/queerglobal serving the Resource API from SQLite; qg-frontend-v2 (Create React App, client-rendered) calls it from the browser.
+variables:
+  SPIKE: /home/user/spike
+  HUB: ${SPIKE}/hub-framework
+  FRONTEND: ${SPIKE}/qg-frontend-v2
+  EVAL: ${CONFIG_DIR}/..
+  BIN_DIR: /tmp/stack-eval
+  REPO_ORG: https://github.com/grand-kru-technologies
+  BRANCH: claude/project-thread-varrr5
+adminToken: evaltoken
+
+server:
+  cwd: ${HUB}
+  run: exec ${BIN_DIR}/queerglobal
+  baseUrl: http://127.0.0.1:8080
+  healthPath: /health
+  readyTimeoutMs: 30000
+  env:
+    ADMIN_TOKEN: evaltoken
+    PORT: "8080"
+    DB_PATH: ${BIN_DIR}/qgA.db
+    LOG_LEVEL: warn
+    HUB_CONFIG_DIR: ${HUB}/apps/queerglobal/hubconfig
+
+build:
+  - name: build the Go server
+    cwd: ${HUB}
+    run: mkdir -p ${BIN_DIR} && CGO_ENABLED=0 go build -o ${BIN_DIR}/queerglobal ./apps/queerglobal
+  - name: build the CRA frontend
+    cwd: ${FRONTEND}
+    run: npm run build
+
+reset:
+  - name: empty database
+    run: rm -f ${BIN_DIR}/qgA.db ${BIN_DIR}/qgA.db-wal ${BIN_DIR}/qgA.db-shm
+
+processRoles:
+  - { label: Go server (queerglobal), comm: queerglobal }
+
+pageRoute:
+  path: /resources
+  label: "A: /resources returns the CRA build's static index.html (served here by the package's Node static file server, standing in for a CDN); the browser then renders the list from GET /api/resource, which is measured in the API table."
+  server:
+    cwd: ${EVAL}
+    run: exec node bin/static-server.ts --root ${FRONTEND}/build --port 8081
+    baseUrl: http://127.0.0.1:8081
+    healthPath: /health
+
+size:
+  - key: binary
+    label: Server binary (go build, CGO off)
+    kind: file
+    path: ${BIN_DIR}/queerglobal
+  - key: binary-stripped
+    label: Server binary, stripped (-ldflags "-s -w")
+    kind: gzip-file
+    path: ${WORK_DIR}/queerglobal-stripped
+    prepare:
+      - name: build stripped binary
+        cwd: ${HUB}
+        run: CGO_ENABLED=0 go build -ldflags "-s -w" -o ${WORK_DIR}/queerglobal-stripped ./apps/queerglobal
+  - key: frontend
+    label: Frontend build, shipped files (HTML, JS, CSS)
+    kind: gzip-glob
+    path: ${FRONTEND}/build
+    include: ["**/*.html", "**/*.js", "**/*.css"]
+  - key: client-js
+    label: Client JavaScript
+    kind: gzip-glob
+    path: ${FRONTEND}/build
+    include: ["static/js/*.js"]
+
+sourceRoots:
+  - label: app (apps/queerglobal)
+    root: ${HUB}/apps/queerglobal
+    source: ["**/*.go"]
+    tests: ["**/*_test.go"]
+    config: ["hubconfig/**/*", "Dockerfile"]
+  - label: hub library (Go packages the app compiles in)
+    root: ${HUB}
+    source:
+      - adapter/config/model/*.go
+      - adapter/config/yaml/*.go
+      - adapter/handler/requesthandler/*.go
+      - adapter/handler/middleware/*.go
+      - adapter/repository/document/*.go
+      - adapter/repository/document/sqlitestore/*.go
+      - api/*.go
+      - core/entity/*.go
+      - core/entity/error/*.go
+      - core/pathpattern/*.go
+      - core/security/*.go
+      - service/logging/*.go
+      - service/remoteforward/*.go
+      - service/target/*.go
+      - service/target/route/*.go
+      - service/task/builtin/*.go
+      - service/task/remote/*.go
+      - util/*.go
+    tests:
+      - adapter/config/model/*_test.go
+      - adapter/config/yaml/*_test.go
+      - adapter/handler/requesthandler/*_test.go
+      - adapter/handler/middleware/*_test.go
+      - adapter/repository/document/*_test.go
+      - adapter/repository/document/sqlitestore/*_test.go
+      - api/*_test.go
+      - core/entity/*_test.go
+      - core/entity/error/*_test.go
+      - core/pathpattern/*_test.go
+      - core/security/*_test.go
+      - service/logging/*_test.go
+      - service/remoteforward/*_test.go
+      - service/target/*_test.go
+      - service/target/route/*_test.go
+      - service/task/builtin/*_test.go
+      - service/task/remote/*_test.go
+      - util/*_test.go
+    config: [go.mod]
+  - label: frontend feature (qg-frontend-v2 src/features/resources)
+    root: ${FRONTEND}/src/features/resources
+    source: ["**/*.ts", "**/*.tsx"]
+    tests: ["**/*.test.ts", "**/*.test.tsx", "testing/**/*"]
+
+dependencies:
+  - { kind: go-module, label: hub-framework go.mod, path: "${HUB}" }
+  - { kind: npm, label: qg-frontend-v2, path: "${FRONTEND}" }
+
+productionParts:
+  - name: Go hub server
+    kind: process
+    note: one long-running process on a host or container that keeps a persistent disk
+  - name: SQLite database file
+    kind: datastore
+    note: lives on that persistent disk; backups and disk sizing are the operator's job
+  - name: Static host for the CRA build
+    kind: service
+    note: a CDN or static host (Cloudflare Pages in qg-frontend-v2's setup) serving build/
+
+security:
+  - { scanner: npm-audit, label: npm audit qg-frontend-v2, paths: ["${FRONTEND}"] }
+  - scanner: semgrep
+    label: semgrep A prototype code
+    paths: ["${HUB}/apps/queerglobal", "${HUB}/adapter/repository/document", "${FRONTEND}/src/features/resources"]
+  - { scanner: govulncheck, label: govulncheck hub-framework, paths: ["${HUB}"] }
+
+setup:
+  - label: "API: clone hub-framework, go build, start, first 200"
+    steps:
+      - { name: clone hub-framework, cwd: "${SETUP_DIR}", run: "git clone --quiet --depth 1 --branch ${BRANCH} ${REPO_ORG}/hub-framework.git hub-framework" }
+      - { name: go build, cwd: "${SETUP_DIR}/hub-framework", run: "CGO_ENABLED=0 go build -o ${SETUP_DIR}/queerglobal ./apps/queerglobal" }
+    start:
+      cwd: ${SETUP_DIR}/hub-framework
+      run: exec ${SETUP_DIR}/queerglobal
+      baseUrl: http://127.0.0.1:8080
+      env:
+        ADMIN_TOKEN: evaltoken
+        PORT: "8080"
+        DB_PATH: ${SETUP_DIR}/qg.db
+        LOG_LEVEL: warn
+        HUB_CONFIG_DIR: ${SETUP_DIR}/hub-framework/apps/queerglobal/hubconfig
+  - label: "UI: clone qg-frontend-v2, npm ci, npm run build"
+    steps:
+      - { name: clone qg-frontend-v2, cwd: "${SETUP_DIR}", run: "git clone --quiet --depth 1 --branch ${BRANCH} ${REPO_ORG}/qg-frontend-v2.git qg-frontend-v2" }
+      - { name: npm ci, cwd: "${SETUP_DIR}/qg-frontend-v2", run: "npm ci --no-audit --no-fund" }
+      - { name: npm run build, cwd: "${SETUP_DIR}/qg-frontend-v2", run: "npm run build" }
+
+testSuites:
+  - name: go test ./... (whole hub-framework module)
+    layer: unit
+    cwd: ${HUB}
+    run: go test -count=1 -json ./...
+    parser: go-test-json
+  - name: go test -tags e2e (conformance against the real binary)
+    layer: e2e
+    cwd: ${HUB}
+    run: go test -count=1 -json -tags e2e ./apps/queerglobal/e2e/...
+    parser: go-test-json
+  - name: qg-frontend-v2 jest (React Testing Library, axe route check excluded)
+    layer: unit
+    cwd: ${FRONTEND}
+    run: CI=true npx react-scripts test --watchAll=false --testPathIgnorePatterns=publicRoutesAxe --json --outputFile=${REPORT_FILE}
+    parser: jest-json
+
+versionProbes:
+  - { tool: go, cwd: "${HUB}", run: go version }
+  - { tool: react-scripts (A frontend), cwd: "${FRONTEND}", run: "node -p \"require('react-scripts/package.json').version\"" }
+
+annotations:
+  cold-start:
+    - Start-up of the compiled Go binary opening a new SQLite file; comparable to a container or VM process start, not including the platform's own scheduling time.
+  caveats:
+    - The frontend is client-rendered, so a user's first view needs the HTML shell, the JS bundle and then an API call; this run measures them separately.
