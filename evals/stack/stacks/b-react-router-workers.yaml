@@ -1,0 +1,168 @@
+# Stack B: the proposed stack. One Cloudflare Worker (React Router framework
+# mode) serving both the server-rendered pages and the hub API, with D1.
+# Locally it runs under `wrangler dev` (workerd), not on Cloudflare's edge.
+id: B
+name: "Proposed: React Router on Cloudflare Workers + D1"
+description: qg-application, one Worker serving server-rendered React Router pages and the Resource API (edge library vendor/hub-framework/edge) from D1; measured locally under wrangler dev (workerd).
+variables:
+  SPIKE: /home/user/spike
+  APP: ${SPIKE}/qg-application
+  EDGE: ${APP}/vendor/hub-framework/edge
+  HUB: ${SPIKE}/hub-framework
+  BIN_DIR: /tmp/stack-eval
+  REPO_ORG: https://github.com/grand-kru-technologies
+  BRANCH: claude/project-thread-varrr5
+adminToken: evaltoken
+
+server:
+  cwd: ${APP}
+  run: exec ./node_modules/.bin/wrangler dev --port 8787 --ip 127.0.0.1 --persist-to ${BIN_DIR}/qgB-state --var ADMIN_TOKEN:evaltoken --show-interactive-dev-session=false
+  baseUrl: http://127.0.0.1:8787
+  healthPath: /health
+  readyTimeoutMs: 120000
+  env:
+    WRANGLER_SEND_METRICS: "false"
+
+build:
+  - name: react-router build
+    cwd: ${APP}
+    run: npm run build
+
+reset:
+  - name: empty, migrated local D1
+    cwd: ${APP}
+    run: rm -rf ${BIN_DIR}/qgB-state && ./node_modules/.bin/wrangler d1 migrations apply DB --local --persist-to ${BIN_DIR}/qgB-state
+    env:
+      WRANGLER_SEND_METRICS: "false"
+
+processRoles:
+  - { label: workerd (2 processes, Miniflare entry + the Worker), comm: workerd }
+  - { label: wrangler (node), comm: node }
+  - { label: esbuild (wrangler helper), comm: esbuild }
+
+pageRoute:
+  path: /
+  label: "B: / is the directory page server-rendered by React Router inside the Worker, with the first page of resources read from D1 and embedded in the HTML."
+
+size:
+  - key: worker
+    label: Worker bundle (wrangler deploy --dry-run output, all JS)
+    kind: gzip-glob
+    path: ${WORK_DIR}/b-dist
+    include: ["**/*.js", "**/*.mjs"]
+    prepare:
+      - name: wrangler deploy --dry-run
+        cwd: ${APP}
+        run: rm -rf ${WORK_DIR}/b-dist && ./node_modules/.bin/wrangler deploy --dry-run --outdir ${WORK_DIR}/b-dist
+        env:
+          WRANGLER_SEND_METRICS: "false"
+  - key: frontend
+    label: Client build, shipped files (JS, CSS)
+    kind: gzip-glob
+    path: ${APP}/build/client
+    include: ["**/*.js", "**/*.css", "**/*.html"]
+  - key: client-js
+    label: Client JavaScript
+    kind: gzip-glob
+    path: ${APP}/build/client
+    include: ["assets/*.js"]
+
+sourceRoots:
+  - label: app (qg-application)
+    root: ${APP}
+    source: ["app/**/*.ts", "app/**/*.tsx", "app/**/*.css", "workers/**/*.ts", "migrations/**/*.sql", "scripts/**/*.ts"]
+    tests: ["test/**/*.ts", "test/**/*.tsx", "playwright.config.ts"]
+    config: ["wrangler.jsonc", "vite.config.ts", "vitest.config.ts", "react-router.config.ts", "tsconfig*.json", "aggregates/**/*"]
+    exclude: ["app/**/+types/**", "**/.react-router/**"]
+  - label: edge library (hub-framework/edge)
+    root: ${EDGE}
+    source: ["src/**/*.ts"]
+    tests: ["src/**/*.test.ts", "test/**/*.ts"]
+    config: ["tsconfig*.json", "vitest.config.ts", "package.json"]
+
+dependencies:
+  - { kind: npm, label: qg-application, path: "${APP}" }
+  - { kind: npm, label: hub-framework/edge, path: "${EDGE}" }
+
+productionParts:
+  - name: Cloudflare Worker (UI + API, static assets)
+    kind: service
+    note: one deployment; Cloudflare runs it on demand in its network, no host or disk to manage
+  - name: D1 database
+    kind: datastore
+    note: managed SQLite-based database bound to the Worker; backups via D1 Time Travel
+
+security:
+  - { scanner: npm-audit, label: npm audit qg-application, paths: ["${APP}"] }
+  - { scanner: npm-audit, label: npm audit hub-framework/edge, paths: ["${HUB}/edge"] }
+  - scanner: semgrep
+    label: semgrep B prototype code
+    paths: ["${APP}/app", "${APP}/workers", "${APP}/scripts", "${EDGE}/src"]
+
+setup:
+  - label: "clone qg-application + submodule, npm run setup, build, migrate, wrangler dev, first 200"
+    steps:
+      - { name: clone qg-application with submodule, cwd: "${SETUP_DIR}", run: "git clone --quiet --depth 1 --branch ${BRANCH} --recurse-submodules --shallow-submodules ${REPO_ORG}/qg-application.git qg-application" }
+      - { name: npm run setup, cwd: "${SETUP_DIR}/qg-application", run: "npm run setup" }
+      - { name: npm run build, cwd: "${SETUP_DIR}/qg-application", run: "npm run build" }
+      - { name: migrate local D1, cwd: "${SETUP_DIR}/qg-application", run: "./node_modules/.bin/wrangler d1 migrations apply DB --local --persist-to ${SETUP_DIR}/state", env: { WRANGLER_SEND_METRICS: "false" } }
+    start:
+      cwd: ${SETUP_DIR}/qg-application
+      run: exec ./node_modules/.bin/wrangler dev --port 8787 --ip 127.0.0.1 --persist-to ${SETUP_DIR}/state --var ADMIN_TOKEN:evaltoken --show-interactive-dev-session=false
+      baseUrl: http://127.0.0.1:8787
+      readyTimeoutMs: 180000
+      env:
+        WRANGLER_SEND_METRICS: "false"
+
+testSuites:
+  - name: typecheck (wrangler types, react-router typegen, tsc)
+    layer: typecheck
+    cwd: ${APP}
+    run: npm run typecheck
+    parser: exit-code
+  - name: qg-application vitest unit
+    layer: unit
+    cwd: ${APP}
+    run: ./node_modules/.bin/vitest run --project unit --reporter=json --outputFile=${REPORT_FILE}
+    parser: vitest-json
+  - name: qg-application vitest integration (workerd + local D1)
+    layer: integration
+    cwd: ${APP}
+    run: ./node_modules/.bin/vitest run --project integration --reporter=json --outputFile=${REPORT_FILE}
+    parser: vitest-json
+  - name: qg-application e2e (build, wrangler dev, conformance, page tests)
+    layer: e2e
+    cwd: ${APP}
+    run: npm run test:e2e
+    parser: text-summary
+    env:
+      WRANGLER_SEND_METRICS: "false"
+  - name: edge library vitest unit
+    layer: unit
+    cwd: ${EDGE}
+    run: ./node_modules/.bin/vitest run --project unit --reporter=json --outputFile=${REPORT_FILE}
+    parser: vitest-json
+  - name: edge library vitest integration
+    layer: integration
+    cwd: ${EDGE}
+    run: ./node_modules/.bin/vitest run --project integration --reporter=json --outputFile=${REPORT_FILE}
+    parser: vitest-json
+
+versionProbes:
+  - { tool: wrangler, cwd: "${APP}", run: "./node_modules/.bin/wrangler --version" }
+  - { tool: workerd, cwd: "${APP}", run: "./node_modules/.bin/workerd --version" }
+  - { tool: react-router (B), cwd: "${APP}", run: "node -p \"require('react-router/package.json').version\"" }
+
+annotations:
+  cold-start:
+    - "This is `wrangler dev` start-up on this machine (Node starts wrangler, wrangler starts workerd and loads the bundle); it is NOT the production cold start."
+    - "Cloudflare's docs (How Workers works) say an isolate 'can start around a hundred times faster than a Node process on a container or virtual machine' and that the model 'eliminates the cold starts of the virtual machine model'; they give no millisecond figure. The platform limit is that a Worker must parse and execute its global scope within 1 second (Workers limits page). Sources: https://developers.cloudflare.com/workers/reference/how-workers-works/ and https://developers.cloudflare.com/workers/platform/limits/"
+  resource-use:
+    - "Under wrangler dev every request passes Miniflare's entry workerd process, which forwards it to the workerd process running the Worker; wrangler's Node process starts both and keeps two esbuild helpers."
+    - "wrangler's Node process exists only in local development; in production Cloudflare runs the Worker in its own runtime, so only the workerd figure relates to the Worker itself (and Cloudflare bills by requests and CPU time, not memory)."
+  latency-throughput:
+    - "Local workerd with Miniflare's local D1 (SQLite on disk) is not the production edge: production adds network to the nearest Cloudflare location and D1 queries go to the database's primary location."
+  size:
+    - "Workers limits: 64 MiB uncompressed bundle; the gzip figure is reference only (Workers limits page)."
+  caveats:
+    - "All B numbers come from wrangler dev (workerd + Miniflare local D1) on this machine, not from Cloudflare's network."
