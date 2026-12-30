@@ -1,11 +1,11 @@
-FROM golang:1.22-alpine AS build
+FROM golang:1.27.5-alpine3.25 AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
 RUN CGO_ENABLED=0 go build -o /out/recipe-app ./example/recipe-app
 
-FROM alpine:3.20
+FROM alpine:3.25
 RUN apk add --no-cache ca-certificates curl
 WORKDIR /app
 COPY --from=build /out/recipe-app /app/recipe-app
