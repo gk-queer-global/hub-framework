@@ -8,7 +8,7 @@ import (
 
 	domainerr "github.com/QueerGlobal/hub-framework/core/entity/error"
 
-	"gopkg.in/yaml.v2"
+	"go.yaml.in/yaml/v2"
 
 	"github.com/QueerGlobal/hub-framework/adapter/config/model"
 	"github.com/QueerGlobal/hub-framework/core/entity"
